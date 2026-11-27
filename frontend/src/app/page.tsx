@@ -1,6 +1,13 @@
 "use client";
 
 import { apiFetch, clearSession } from "@/lib/api";
+import {
+  MenuDia,
+  EntradaDetalle,
+  obtenerMenuHoy,
+  normalizarEntradas,
+  combinarMenuHoyConCarta,
+} from "@/lib/menuDiario";
 
 import { motion, AnimatePresence } from "framer-motion";
 import { 
@@ -37,20 +44,12 @@ type MenuItem = {
   category_id: number;
   image_url?: string;
   is_available: boolean;
+  includes_entrada?: boolean;
 };
 
 type Category = {
   id: number;
   name: string;
-};
-
-type MenuDiaPlato = {
-  id: number;
-  nombre: string;
-  descripcion?: string;
-  precio: number;
-  categoria?: string;
-  disponible: boolean;
 };
 
 const DEFAULT_CATEGORIES: Category[] = [
@@ -63,13 +62,16 @@ const DEFAULT_CATEGORIES: Category[] = [
   { id: 7, name: "Bebidas" }
 ];
 
-const DEFAULT_ENTRADAS = ["Sopa del Día", "Papa a la Huancaína"];
+const DEFAULT_ENTRADAS: EntradaDetalle[] = [
+  { nombre: "Sopa del Día", disponible: true },
+  { nombre: "Papa a la Huancaína", disponible: true },
+];
 
 const DEFAULT_SEGUNDOS = [
-  { name: "Costilla Dorada", desc: "Jugosa costilla crocante con arroz y ensalada" },
-  { name: "Pavita", desc: "Tierna pavita dorada con sazón casera" },
-  { name: "Seco a la Norteña pollo", desc: "Al culantro norteño y chicha con frejoles" },
-  { name: "Pescado Frito", desc: "Pescado fresco crocante con yucas y arroz" }
+  { name: "Costilla Dorada", desc: "Jugosa costilla crocante con arroz y ensalada", disponible: true },
+  { name: "Pavita", desc: "Tierna pavita dorada con sazón casera", disponible: true },
+  { name: "Seco a la Norteña pollo", desc: "Al culantro norteño y chicha con frejoles", disponible: true },
+  { name: "Pescado Frito", desc: "Pescado fresco crocante con yucas y arroz", disponible: true },
 ];
 
 export default function Home() {
@@ -83,8 +85,9 @@ export default function Home() {
   const [selectedSegundo, setSelectedSegundo] = useState<string>("Costilla Dorada");
 
   // Menú Diario configurable cargado desde el backend
-  const [entradas, setEntradas] = useState<string[]>(DEFAULT_ENTRADAS);
-  const [segundos, setSegundos] = useState<{ name: string; desc: string }[]>(DEFAULT_SEGUNDOS);
+  const [todayDailyMenu, setTodayDailyMenu] = useState<MenuDia | null>(null);
+  const [entradas, setEntradas] = useState<EntradaDetalle[]>(DEFAULT_ENTRADAS);
+  const [segundos, setSegundos] = useState<{ name: string; desc: string; disponible: boolean }[]>(DEFAULT_SEGUNDOS);
 
   // Formulario de Reserva
   const [resForm, setResForm] = useState({
@@ -157,22 +160,29 @@ export default function Home() {
 
   // Cargar el Menú del Día activo (pizarra configurable desde el dashboard)
   useEffect(() => {
-    const hoy = new Date().toISOString().slice(0, 10);
     let cancelado = false;
-    apiFetch(`/daily-menus/${hoy}`, { cache: "no-store" })
-      .then((res) => (res.ok ? res.json() : null))
+    obtenerMenuHoy()
       .then((dm) => {
-        if (cancelado || !dm || dm.activo === false) return;
-        if (Array.isArray(dm.entradas) && dm.entradas.length > 0) {
-          setEntradas(dm.entradas);
-          setSelectedEntrada(dm.entradas[0]);
+        if (cancelado || !dm) return;
+        setTodayDailyMenu(dm);
+        if (dm.activo === false) return;
+        const ents = normalizarEntradas(dm);
+        if (ents.length > 0) {
+          setEntradas(ents);
+          const firstAvail = ents.find((e) => e.disponible)?.nombre || ents[0].nombre;
+          setSelectedEntrada(firstAvail);
         }
         const segs = (Array.isArray(dm.platos) ? dm.platos : [])
-          .filter((p: MenuDiaPlato) => p.disponible && (!p.categoria || p.categoria === "Segundo"))
-          .map((p: MenuDiaPlato) => ({ name: p.nombre, desc: p.descripcion || "Plato del día" }));
+          .filter((p) => !p.categoria || p.categoria === "Segundo")
+          .map((p) => ({
+            name: p.nombre,
+            desc: p.descripcion || "Plato del día",
+            disponible: p.disponible !== false,
+          }));
         if (segs.length > 0) {
           setSegundos(segs);
-          setSelectedSegundo(segs[0].name);
+          const firstSeg = segs.find((s) => s.disponible)?.name || segs[0].name;
+          setSelectedSegundo(firstSeg);
         }
       })
       .catch(() => {});
@@ -238,9 +248,11 @@ export default function Home() {
     }
   };
 
+  const effectiveMenuItems = combinarMenuHoyConCarta(menuItems, todayDailyMenu);
+
   const filteredMenu = selectedCat === "all" 
-    ? menuItems 
-    : menuItems.filter(i => i.category_id === selectedCat);
+    ? effectiveMenuItems 
+    : effectiveMenuItems.filter(i => i.category_id === selectedCat);
 
   const timeSlots = [
     { label: "12:30 PM", value: "12:30" },
@@ -548,33 +560,47 @@ export default function Home() {
                 </div>
                 
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 gap-3">
-                  {entradas.map((nombre, idx) => (
-                    <button
-                      key={nombre}
-                      type="button"
-                      onClick={() => setSelectedEntrada(nombre)}
-                      className={`p-4 rounded-2xl border text-left transition-all flex items-center justify-between cursor-pointer ${
-                        selectedEntrada === nombre
-                          ? "bg-amber-500/20 border-amber-500 text-white shadow-md shadow-amber-500/20"
-                          : "bg-zinc-950/70 border-white/10 text-zinc-400 hover:text-white hover:border-white/20"
-                      }`}
-                    >
-                      <div className="flex items-center gap-3">
-                        <div className="p-2.5 rounded-xl bg-amber-500/20 text-amber-400">
-                          {idx === 0 ? <Soup className="w-5 h-5" /> : <UtensilsCrossed className="w-5 h-5" />}
+                  {entradas.map((ent, idx) => {
+                    const selected = selectedEntrada === ent.nombre && ent.disponible;
+                    return (
+                      <button
+                        key={ent.nombre}
+                        type="button"
+                        disabled={!ent.disponible}
+                        onClick={() => setSelectedEntrada(ent.nombre)}
+                        className={`p-4 rounded-2xl border text-left transition-all flex items-center justify-between ${
+                          !ent.disponible
+                            ? "bg-rose-950/20 border-rose-500/30 text-rose-300/70 opacity-65 cursor-not-allowed"
+                            : selected
+                            ? "bg-amber-500/20 border-amber-500 text-white shadow-md shadow-amber-500/20 cursor-pointer"
+                            : "bg-zinc-950/70 border-white/10 text-zinc-400 hover:text-white hover:border-white/20 cursor-pointer"
+                        }`}
+                      >
+                        <div className="flex items-center gap-3">
+                          <div className={`p-2.5 rounded-xl ${ent.disponible ? "bg-amber-500/20 text-amber-400" : "bg-rose-500/20 text-rose-300"}`}>
+                            {idx === 0 ? <Soup className="w-5 h-5" /> : <UtensilsCrossed className="w-5 h-5" />}
+                          </div>
+                          <div>
+                            <div className={`font-bold text-sm ${ent.disponible ? "text-white" : "text-rose-200 line-through"}`}>
+                              {ent.nombre}
+                            </div>
+                            <div className="text-[11px] text-zinc-400">
+                              {ent.disponible ? "Incluida con tu Menú y Carta" : "Agotada hoy"}
+                            </div>
+                          </div>
                         </div>
-                        <div>
-                          <div className="font-bold text-sm text-white">{nombre}</div>
-                          <div className="text-[11px] text-zinc-400">Incluida con tu Menú del Día</div>
-                        </div>
-                      </div>
-                      {selectedEntrada === nombre && (
-                        <div className="w-5 h-5 rounded-full bg-amber-500 text-black flex items-center justify-center">
-                          <Check className="w-3.5 h-3.5 stroke-[3]" />
-                        </div>
-                      )}
-                    </button>
-                  ))}
+                        {!ent.disponible ? (
+                          <span className="px-2 py-0.5 rounded-md bg-rose-500 text-white text-[10px] font-black">
+                            Agotada
+                          </span>
+                        ) : selected ? (
+                          <div className="w-5 h-5 rounded-full bg-amber-500 text-black flex items-center justify-center">
+                            <Check className="w-3.5 h-3.5 stroke-[3]" />
+                          </div>
+                        ) : null}
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
 
@@ -586,29 +612,41 @@ export default function Home() {
                 </div>
 
                 <div className="grid grid-cols-2 gap-2.5 text-xs font-bold">
-                  {segundos.map((seg) => (
-                    <button
-                      key={seg.name}
-                      type="button"
-                      onClick={() => setSelectedSegundo(seg.name)}
-                      className={`min-w-0 overflow-hidden p-3.5 rounded-2xl border text-left transition-all cursor-pointer flex flex-col justify-between gap-2 min-h-24 ${
-                        selectedSegundo === seg.name
-                          ? "bg-amber-500/20 border-amber-500 text-white shadow-md shadow-amber-500/20"
-                          : "bg-zinc-950/70 border-white/10 text-zinc-400 hover:text-white hover:border-white/20"
-                      }`}
-                    >
-                      <div className="flex items-center justify-between">
-                        <span className="text-lg">🍽️</span>
-                        {selectedSegundo === seg.name && (
-                          <span className="w-4 h-4 rounded-full bg-amber-500 text-black flex items-center justify-center text-[10px]">✓</span>
-                        )}
-                      </div>
-                      <div className="min-w-0">
-                        <div className="text-white font-extrabold leading-tight break-words">{seg.name}</div>
-                        <div className="text-[10px] text-zinc-400 leading-snug line-clamp-2 break-words">{seg.desc}</div>
-                      </div>
-                    </button>
-                  ))}
+                  {segundos.map((seg) => {
+                    const selected = selectedSegundo === seg.name && seg.disponible;
+                    return (
+                      <button
+                        key={seg.name}
+                        type="button"
+                        disabled={!seg.disponible}
+                        onClick={() => setSelectedSegundo(seg.name)}
+                        className={`min-w-0 overflow-hidden p-3.5 rounded-2xl border text-left transition-all flex flex-col justify-between gap-2 min-h-24 ${
+                          !seg.disponible
+                            ? "bg-rose-950/20 border-rose-500/30 opacity-60 cursor-not-allowed"
+                            : selected
+                            ? "bg-amber-500/20 border-amber-500 text-white shadow-md shadow-amber-500/20 cursor-pointer"
+                            : "bg-zinc-950/70 border-white/10 text-zinc-400 hover:text-white hover:border-white/20 cursor-pointer"
+                        }`}
+                      >
+                        <div className="flex items-center justify-between">
+                          <span className="text-lg">🍽️</span>
+                          {!seg.disponible ? (
+                            <span className="px-1.5 py-0.5 rounded bg-rose-500 text-white text-[9px] font-black">
+                              Agotado
+                            </span>
+                          ) : selected ? (
+                            <span className="w-4 h-4 rounded-full bg-amber-500 text-black flex items-center justify-center text-[10px]">✓</span>
+                          ) : null}
+                        </div>
+                        <div className="min-w-0">
+                          <div className={`font-extrabold leading-tight break-words ${seg.disponible ? "text-white" : "text-rose-200 line-through"}`}>
+                            {seg.name}
+                          </div>
+                          <div className="text-[10px] text-zinc-400 leading-snug line-clamp-2 break-words">{seg.desc}</div>
+                        </div>
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
 
@@ -623,15 +661,21 @@ export default function Home() {
                   <div className="space-y-3 mt-4 text-sm">
                     <div className="flex items-start justify-between">
                       <span className="text-zinc-400">Entrada Seleccionada:</span>
-                      <span className="font-extrabold text-amber-300 text-right">{selectedEntrada}</span>
+                      <span className="font-extrabold text-amber-300 text-right">
+                        {entradas.some((e) => e.disponible) ? selectedEntrada : "Entradas agotadas hoy"}
+                      </span>
                     </div>
                     <div className="flex items-start justify-between">
                       <span className="text-zinc-400">Segundo Seleccionado:</span>
-                      <span className="font-extrabold text-white text-right">{selectedSegundo}</span>
+                      <span className="font-extrabold text-white text-right">
+                        {segundos.some((s) => s.disponible) ? selectedSegundo : "Segundos agotados hoy"}
+                      </span>
                     </div>
                     <div className="flex items-start justify-between pt-3 border-t border-white/10">
                       <span className="text-zinc-300 font-bold">Precio Total Menú:</span>
-                      <span className="text-2xl font-black text-amber-400">S/ 10.00</span>
+                      <span className="text-2xl font-black text-amber-400">
+                        S/ {(todayDailyMenu?.precio_menu || 10).toFixed(2)}
+                      </span>
                     </div>
                   </div>
                 </div>
@@ -673,7 +717,7 @@ export default function Home() {
                     : "bg-zinc-900 text-zinc-400 hover:text-white border border-white/5"
                 }`}
               >
-                Todos los Platos ({menuItems.length})
+                Todos los Platos ({effectiveMenuItems.length})
               </button>
               {categories.map((c) => (
                 <button
@@ -706,6 +750,7 @@ export default function Home() {
                 ];
                 const img = item.image_url || defaultImgs[i % defaultImgs.length];
                 const isMenuDia = item.category_id === 1;
+                const llevaEntrada = item.includes_entrada ?? (item.category_id !== 2 && item.category_id !== 7);
 
                 return (
                   <motion.div 
@@ -727,11 +772,15 @@ export default function Home() {
                         className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-700 opacity-85 group-hover:opacity-100" 
                       />
                       
-                      {/* Badge de Menú del Día */}
-                      {isMenuDia && (
-                        <div className="absolute top-4 left-4 max-w-[70%] leading-tight bg-gradient-to-r from-amber-500 to-amber-600 text-black px-3 py-1 rounded-full text-[9px] sm:text-[10px] font-black uppercase tracking-wider shadow-lg flex items-center gap-1">
-                          <Star className="w-3 h-3 fill-black" />
-                          <span>Inc. Entrada (Sopa o Huancaína)</span>
+                      {/* Badge de Entrada Incluida */}
+                      {llevaEntrada && (
+                        <div className={`absolute top-4 left-4 max-w-[70%] leading-tight px-3 py-1 rounded-full text-[9px] sm:text-[10px] font-black uppercase tracking-wider shadow-lg flex items-center gap-1 ${
+                          isMenuDia
+                            ? "bg-gradient-to-r from-amber-500 to-amber-600 text-black"
+                            : "bg-zinc-950/85 backdrop-blur-md text-amber-300 border border-amber-500/40"
+                        }`}>
+                          <Star className={`w-3 h-3 ${isMenuDia ? "fill-black" : "fill-amber-400"}`} />
+                          <span>Incluye Entrada a Elección</span>
                         </div>
                       )}
 

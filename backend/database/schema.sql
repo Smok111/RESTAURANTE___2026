@@ -30,6 +30,7 @@ CREATE TABLE IF NOT EXISTS menu_items (
     price NUMERIC(10, 2) NOT NULL,
     image_url VARCHAR(255),
     is_available BOOLEAN DEFAULT 1,
+    includes_entrada BOOLEAN DEFAULT 1,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 

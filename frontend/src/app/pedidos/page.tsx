@@ -1,6 +1,13 @@
 "use client";
 
 import { apiFetch } from "@/lib/api";
+import {
+  MenuDia,
+  EntradaDetalle,
+  obtenerMenuHoy,
+  normalizarEntradas,
+  combinarMenuHoyConCarta,
+} from "@/lib/menuDiario";
 
 import { motion, AnimatePresence, useReducedMotion } from "framer-motion";
 import { 
@@ -24,10 +31,11 @@ import {
   Check,
   X,
   Star,
-  LayoutDashboard
+  LayoutDashboard,
+  AlertTriangle
 } from "lucide-react";
 import Link from "next/link";
-import { useEffect, useState, useRef, Suspense } from "react";
+import { useEffect, useState, useRef, useMemo, Suspense } from "react";
 import { useSearchParams } from "next/navigation";
 import Logo from "@/components/Logo";
 
@@ -39,6 +47,7 @@ type MenuItem = {
   category_id: number;
   image_url?: string;
   is_available: boolean;
+  includes_entrada?: boolean;
 };
 
 type CartItem = MenuItem & {
@@ -124,7 +133,8 @@ function PedidosContent() {
     { id: 7, name: "Bebidas" }
   ]);
 
-  // Modal para seleccionar la Entrada incluida del Menú del Día
+  // Modal para seleccionar la Entrada incluida (Menú del Día y Platos a la Carta)
+  const [todayDailyMenu, setTodayDailyMenu] = useState<MenuDia | null>(null);
   const [menuItemForEntrada, setMenuItemForEntrada] = useState<MenuItem | null>(null);
   const [entradaChoice, setEntradaChoice] = useState<string>("Sopa del Día");
   const [extraNote, setExtraNote] = useState<string>("");
@@ -177,17 +187,18 @@ function PedidosContent() {
 
   const loadData = async () => {
     try {
-      const [resMenu, resTables, resOrders, resCats] = await Promise.all([
-        apiFetch("/menu"),
-        apiFetch("/tables/status"),
-        apiFetch("/orders"),
-        apiFetch("/categories")
+      const [resMenu, resTables, resOrders, resCats, dmHoy] = await Promise.all([
+        apiFetch("/menu", { cache: "no-store" }),
+        apiFetch("/tables/status", { cache: "no-store" }),
+        apiFetch("/orders", { cache: "no-store" }),
+        apiFetch("/categories", { cache: "no-store" }),
+        obtenerMenuHoy().catch(() => null),
       ]);
 
-      if (resMenu.ok) setMenuItems(await resMenu.json() || []);
-      if (resTables.ok) setTables(await resTables.json() || []);
+      if (resMenu.ok) setMenuItems((await resMenu.json()) || []);
+      if (resTables.ok) setTables((await resTables.json()) || []);
       if (resOrders.ok) {
-        const allOrders: any[] = await resOrders.json() || [];
+        const allOrders: any[] = (await resOrders.json()) || [];
         setReadyOrders(allOrders.filter(o => o.status === "Completado"));
       }
       if (resCats.ok) {
@@ -196,6 +207,7 @@ function PedidosContent() {
           setCategories([{ id: "all", name: "Todos" }, ...cats]);
         }
       }
+      setTodayDailyMenu(dmHoy);
     } catch (err) {
       console.error("Error al cargar datos:", err);
     } finally {
@@ -209,16 +221,45 @@ function PedidosContent() {
     return () => clearInterval(interval);
   }, []);
 
+  const entradasHoy: EntradaDetalle[] = useMemo(() => {
+    const dmEntradas = normalizarEntradas(todayDailyMenu);
+    if (dmEntradas.length > 0) return dmEntradas;
+    const cat2 = menuItems.filter((i) => i.category_id === 2);
+    if (cat2.length > 0) {
+      return cat2.map((i) => ({ nombre: i.name, disponible: i.is_available }));
+    }
+    return [
+      { nombre: "Sopa del Día", disponible: true },
+      { nombre: "Papa a la Huancaína", disponible: true },
+    ];
+  }, [todayDailyMenu, menuItems]);
+
+  const entradasAgotadas = useMemo(
+    () => entradasHoy.filter((e) => !e.disponible),
+    [entradasHoy]
+  );
+
+  // Sincroniza la categoría Menú del Día con lo configurado para hoy en /menu-diario
+  const effectiveMenuItems: MenuItem[] = useMemo(
+    () => combinarMenuHoyConCarta(menuItems, todayDailyMenu),
+    [menuItems, todayDailyMenu]
+  );
+
   const selectMesaAndGoToMenu = (mesaNum: number) => {
     setTableNumber(mesaNum.toString());
     setViewMode("carta");
   };
 
+  const dishIncludesEntrada = (item: MenuItem): boolean =>
+    item.includes_entrada ?? (item.category_id !== 2 && item.category_id !== 7);
+
   const handleItemClick = (item: MenuItem) => {
     if (!item.is_available) return;
-    if (item.category_id === 1) {
+    if (dishIncludesEntrada(item)) {
+      const primeraDisponible =
+        entradasHoy.find((e) => e.disponible)?.nombre || "__SIN_ENTRADA__";
       setMenuItemForEntrada(item);
-      setEntradaChoice("Sopa del Día");
+      setEntradaChoice(primeraDisponible);
       setExtraNote("");
     } else {
       addToCart(item, "");
@@ -228,9 +269,13 @@ function PedidosContent() {
 
   const confirmEntradaModal = () => {
     if (!menuItemForEntrada) return;
-    const finalNote = extraNote.trim() 
-      ? `Entrada: ${entradaChoice} | ${extraNote.trim()}`
-      : `Entrada: ${entradaChoice}`;
+    const entradaTxt =
+      entradaChoice === "__SIN_ENTRADA__"
+        ? "Sin entrada"
+        : `Entrada: ${entradaChoice}`;
+    const finalNote = extraNote.trim()
+      ? `${entradaTxt} | ${extraNote.trim()}`
+      : entradaTxt;
     addToCart(menuItemForEntrada, finalNote);
     flashAdded(menuItemForEntrada.id);
     setMenuItemForEntrada(null);
@@ -297,7 +342,9 @@ function PedidosContent() {
         setCart([]);
         loadData();
       } else {
-        alert("Hubo un error al enviar la orden a cocina");
+        const errData = await res.json().catch(() => ({}));
+        alert(errData.error || "Hubo un error al enviar la orden a cocina");
+        loadData();
       }
     } catch (err) {
       console.error(err);
@@ -311,8 +358,8 @@ function PedidosContent() {
 
 
   const filteredItems = selectedCategory === "all" 
-    ? menuItems 
-    : menuItems.filter(i => i.category_id === selectedCategory);
+    ? effectiveMenuItems 
+    : effectiveMenuItems.filter(i => i.category_id === selectedCategory);
 
   const salonTables = tables.slice(0, 8);
   const terrazaTables = tables.slice(8, 12);
@@ -674,6 +721,17 @@ function PedidosContent() {
             <div className="grid lg:grid-cols-3 gap-6 lg:gap-10">
               {/* Sección Menú */}
               <div className="lg:col-span-2 min-w-0">
+                {/* Aviso rápido de entradas agotadas en cocina */}
+                {entradasAgotadas.length > 0 && (
+                  <div className="mb-4 px-4 py-3 rounded-2xl bg-rose-500/15 border border-rose-500/35 text-rose-200 text-xs flex items-center gap-2.5">
+                    <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
+                    <span>
+                      <strong>Entradas agotadas en cocina:</strong>{" "}
+                      {entradasAgotadas.map((e) => e.nombre).join(", ")}
+                    </span>
+                  </div>
+                )}
+
                 {/* Categorías */}
                 <div className="flex gap-2 overflow-x-auto pb-4 mb-6 custom-scrollbar">
                   {categories.map((cat) => (
@@ -701,6 +759,7 @@ function PedidosContent() {
                   <div className="grid sm:grid-cols-2 gap-5">
                     {filteredItems.map((item, i) => {
                       const isMenuDia = item.category_id === 1;
+                      const llevaEntrada = dishIncludesEntrada(item);
 
                       return (
                         <motion.div 
@@ -709,11 +768,11 @@ function PedidosContent() {
                           transition={{ delay: i * 0.03 }}
                           key={item.id} 
                           className={`min-w-0 bg-zinc-900/60 border rounded-3xl overflow-hidden flex flex-col justify-between transition-all ${
-                            isMenuDia
+                            !item.is_available
+                              ? "border-red-500/20 opacity-60 bg-zinc-950/40"
+                              : isMenuDia
                               ? "border-amber-500/30 hover:border-amber-400/70 shadow-lg shadow-amber-500/5"
-                              : item.is_available 
-                              ? "border-white/5 hover:border-primary/40 shadow-lg shadow-black/40" 
-                              : "border-red-500/20 opacity-60 bg-zinc-950/40"
+                              : "border-white/5 hover:border-primary/40 shadow-lg shadow-black/40"
                           }`}
                         >
                           <div className="relative h-36 w-full bg-zinc-950 overflow-hidden">
@@ -729,9 +788,13 @@ function PedidosContent() {
                               </div>
                             )}
 
-                            {isMenuDia && (
-                              <div className="absolute top-3 left-3 bg-gradient-to-r from-amber-500 to-amber-600 text-black px-2.5 py-1 rounded-full text-[10px] font-black uppercase tracking-wider shadow-md flex items-center gap-1">
-                                <Star className="w-3 h-3 fill-black" />
+                            {llevaEntrada && (
+                              <div className={`absolute top-3 left-3 px-2.5 py-1 rounded-full text-[10px] font-black uppercase tracking-wider shadow-md flex items-center gap-1 ${
+                                isMenuDia
+                                  ? "bg-gradient-to-r from-amber-500 to-amber-600 text-black"
+                                  : "bg-zinc-950/85 text-amber-300 border border-amber-500/40 backdrop-blur-md"
+                              }`}>
+                                <Star className={`w-3 h-3 ${isMenuDia ? "fill-black" : "fill-amber-400"}`} />
                                 <span>Inc. Entrada</span>
                               </div>
                             )}
@@ -782,7 +845,7 @@ function PedidosContent() {
                                       className="flex items-center gap-1.5"
                                     >
                                       <Plus className="w-3.5 h-3.5" />
-                                      <span>{isMenuDia ? "Elegir Entrada & Pedir" : "Agregar al Pedido"}</span>
+                                      <span>{llevaEntrada ? "Elegir Entrada & Pedir" : "Agregar al Pedido"}</span>
                                     </motion.span>
                                   )}
                                 </AnimatePresence>
@@ -980,7 +1043,7 @@ function PedidosContent() {
 
       </div>
 
-      {/* MODAL DE SELECCIÓN DE ENTRADA INCLUIDA (MENÚ DEL DÍA) */}
+      {/* MODAL DE SELECCIÓN DE ENTRADA INCLUIDA (MENÚ DEL DÍA Y A LA CARTA) */}
       <AnimatePresence>
         {menuItemForEntrada && (
           <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md">
@@ -993,7 +1056,7 @@ function PedidosContent() {
               <div className="flex justify-between items-start mb-4">
                 <div>
                   <span className="text-[10px] font-bold uppercase tracking-widest text-amber-400 bg-amber-500/10 px-2.5 py-1 rounded-full border border-amber-500/20">
-                    Menú del Día • S/ 10.00
+                    {menuItemForEntrada.category_id === 1 ? "Menú del Día" : "Plato a la Carta"} • S/ {menuItemForEntrada.price.toFixed(2)}
                   </span>
                   <h3 className="text-xl font-black text-white mt-2">{menuItemForEntrada.name}</h3>
                 </div>
@@ -1012,62 +1075,74 @@ function PedidosContent() {
                 Elige la <strong className="text-amber-400">entrada incluida</strong> que desea el comensal:
               </p>
 
-              <div className="space-y-2.5 mb-5">
-                <motion.button
-                  type="button"
-                  whileTap={shouldReduceMotion ? undefined : { scale: 0.98 }}
-                  onClick={() => setEntradaChoice("Sopa del Día")}
-                  className={`w-full p-3.5 rounded-2xl border text-left flex items-center justify-between transition-all cursor-pointer ${
-                    entradaChoice === "Sopa del Día"
-                      ? "bg-amber-500/20 border-amber-500 text-white shadow-md shadow-amber-500/20"
-                      : "bg-zinc-950 border-white/10 text-zinc-400 hover:text-white"
-                  }`}
-                >
-                  <div className="flex items-center gap-3">
-                    <span className="text-2xl">🍲</span>
-                    <div>
-                      <div className="font-bold text-sm text-white">Sopa del Día</div>
-                      <div className="text-[10px] text-zinc-400">Caldo casero caliente con fideos y verduras</div>
-                    </div>
-                  </div>
-                  {entradaChoice === "Sopa del Día" && (
-                    <motion.div
-                      initial={shouldReduceMotion ? false : { scale: 0 }}
-                      animate={{ scale: 1 }}
-                      transition={{ type: "spring", stiffness: 500, damping: 22 }}
-                      className="w-5 h-5 rounded-full bg-amber-500 text-black flex items-center justify-center"
+              <div className="space-y-2.5 mb-5 max-h-[42vh] overflow-y-auto pr-1 custom-scrollbar">
+                {entradasHoy.map((ent, idx) => {
+                  const selected = entradaChoice === ent.nombre;
+                  return (
+                    <motion.button
+                      key={`${ent.nombre}-${idx}`}
+                      type="button"
+                      disabled={!ent.disponible}
+                      whileTap={!ent.disponible || shouldReduceMotion ? undefined : { scale: 0.98 }}
+                      onClick={() => setEntradaChoice(ent.nombre)}
+                      className={`w-full p-3.5 rounded-2xl border text-left flex items-center justify-between transition-all ${
+                        !ent.disponible
+                          ? "bg-rose-950/20 border-rose-500/30 text-rose-300/70 opacity-60 cursor-not-allowed"
+                          : selected
+                          ? "bg-amber-500/20 border-amber-500 text-white shadow-md shadow-amber-500/20 cursor-pointer"
+                          : "bg-zinc-950 border-white/10 text-zinc-400 hover:text-white cursor-pointer"
+                      }`}
                     >
-                      <Check className="w-3.5 h-3.5 stroke-[3]" />
-                    </motion.div>
-                  )}
-                </motion.button>
+                      <div className="flex items-center gap-3 min-w-0">
+                        <span className="text-2xl shrink-0">{idx === 0 ? "🍲" : "🥗"}</span>
+                        <div className="min-w-0">
+                          <div className={`font-bold text-sm truncate ${!ent.disponible ? "line-through text-rose-300" : "text-white"}`}>
+                            {ent.nombre}
+                          </div>
+                          <div className="text-[10px] text-zinc-400">
+                            {ent.disponible ? "Entrada incluida con el plato" : "Marcada como agotada por cocina"}
+                          </div>
+                        </div>
+                      </div>
+                      {!ent.disponible ? (
+                        <span className="px-2 py-0.5 rounded-md bg-rose-500 text-white text-[10px] font-black shrink-0">
+                          AGOTADA
+                        </span>
+                      ) : selected ? (
+                        <motion.div
+                          initial={shouldReduceMotion ? false : { scale: 0 }}
+                          animate={{ scale: 1 }}
+                          transition={{ type: "spring", stiffness: 500, damping: 22 }}
+                          className="w-5 h-5 rounded-full bg-amber-500 text-black flex items-center justify-center shrink-0"
+                        >
+                          <Check className="w-3.5 h-3.5 stroke-[3]" />
+                        </motion.div>
+                      ) : null}
+                    </motion.button>
+                  );
+                })}
 
                 <motion.button
                   type="button"
                   whileTap={shouldReduceMotion ? undefined : { scale: 0.98 }}
-                  onClick={() => setEntradaChoice("Papa a la Huancaína")}
-                  className={`w-full p-3.5 rounded-2xl border text-left flex items-center justify-between transition-all cursor-pointer ${
-                    entradaChoice === "Papa a la Huancaína"
-                      ? "bg-amber-500/20 border-amber-500 text-white shadow-md shadow-amber-500/20"
-                      : "bg-zinc-950 border-white/10 text-zinc-400 hover:text-white"
+                  onClick={() => setEntradaChoice("__SIN_ENTRADA__")}
+                  className={`w-full p-3 rounded-2xl border text-left flex items-center justify-between transition-all cursor-pointer ${
+                    entradaChoice === "__SIN_ENTRADA__"
+                      ? "bg-zinc-800 border-amber-500/60 text-white"
+                      : "bg-zinc-950/60 border-white/10 text-zinc-400 hover:text-white"
                   }`}
                 >
                   <div className="flex items-center gap-3">
-                    <span className="text-2xl">🥔</span>
+                    <span className="text-xl">🍽️</span>
                     <div>
-                      <div className="font-bold text-sm text-white">Papa a la Huancaína</div>
-                      <div className="text-[10px] text-zinc-400">Cremosa salsa huancaína tradicional, huevo y aceituna</div>
+                      <div className="font-bold text-xs text-white">Sin entrada / Solo plato</div>
+                      <div className="text-[10px] text-zinc-400">El cliente prefiere pasar directo al plato de fondo</div>
                     </div>
                   </div>
-                  {entradaChoice === "Papa a la Huancaína" && (
-                    <motion.div
-                      initial={shouldReduceMotion ? false : { scale: 0 }}
-                      animate={{ scale: 1 }}
-                      transition={{ type: "spring", stiffness: 500, damping: 22 }}
-                      className="w-5 h-5 rounded-full bg-amber-500 text-black flex items-center justify-center"
-                    >
+                  {entradaChoice === "__SIN_ENTRADA__" && (
+                    <div className="w-5 h-5 rounded-full bg-amber-500 text-black flex items-center justify-center shrink-0">
                       <Check className="w-3.5 h-3.5 stroke-[3]" />
-                    </motion.div>
+                    </div>
                   )}
                 </motion.button>
               </div>
@@ -1100,7 +1175,7 @@ function PedidosContent() {
                   onClick={confirmEntradaModal}
                   className="flex-1 py-3 bg-gradient-to-r from-amber-500 to-amber-600 text-black font-extrabold rounded-xl text-xs transition-all shadow-md shadow-amber-500/20 cursor-pointer"
                 >
-                  Agregar Menú S/ 10.00
+                  Agregar • S/ {menuItemForEntrada.price.toFixed(2)}
                 </motion.button>
               </div>
             </motion.div>

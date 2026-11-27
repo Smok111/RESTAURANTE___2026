@@ -38,6 +38,7 @@ CREATE TABLE IF NOT EXISTS menu_items (
     price NUMERIC(10, 2) NOT NULL,
     image_url VARCHAR(255),
     is_available BOOLEAN DEFAULT TRUE,
+    includes_entrada BOOLEAN DEFAULT TRUE,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
@@ -90,6 +91,17 @@ ALTER TABLE users ADD COLUMN IF NOT EXISTS phone VARCHAR(30);
 ALTER TABLE reservations ADD COLUMN IF NOT EXISTS user_id INTEGER REFERENCES users(id) ON DELETE SET NULL;
 CREATE INDEX IF NOT EXISTS idx_reservations_user_id ON reservations(user_id);
 CREATE INDEX IF NOT EXISTS idx_reservations_email ON reservations(email);
+
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_name = 'menu_items' AND column_name = 'includes_entrada'
+    ) THEN
+        ALTER TABLE menu_items ADD COLUMN includes_entrada BOOLEAN DEFAULT TRUE;
+        UPDATE menu_items SET includes_entrada = FALSE WHERE category_id IN (2, 7);
+    END IF;
+END $$;
 
 -- Menú Diario Configurable (pizarra del día)
 -- entradas y platos se guardan como JSON para conservar el formato que consume el frontend

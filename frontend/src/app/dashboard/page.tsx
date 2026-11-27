@@ -1,6 +1,13 @@
 "use client";
 
 import { apiFetch } from "@/lib/api";
+import {
+  MenuDia,
+  EntradaDetalle,
+  obtenerMenuHoy,
+  actualizarStockDiario,
+  normalizarEntradas,
+} from "@/lib/menuDiario";
 
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
@@ -76,6 +83,7 @@ type MenuItem = {
   category_id: number;
   image_url?: string;
   is_available: boolean;
+  includes_entrada?: boolean;
 };
 
 
@@ -141,13 +149,15 @@ export default function Dashboard() {
   const [showAddDish, setShowAddDish] = useState(false);
   const [editingDish, setEditingDish] = useState<MenuItem | null>(null);
   const [isUploadingDishImg, setIsUploadingDishImg] = useState(false);
+  const [dailyMenuHoy, setDailyMenuHoy] = useState<MenuDia | null>(null);
   const [dishForm, setDishForm] = useState({
     name: "",
     description: "",
     price: "",
     category_id: 1,
     image_url: "",
-    is_available: true
+    is_available: true,
+    includes_entrada: true,
   });
 
   // Modal para agregar usuario
@@ -186,9 +196,19 @@ export default function Dashboard() {
       fetchMenu(),
       fetchCategories(),
       fetchTables(),
-      fetchReservations()
+      fetchReservations(),
+      fetchDailyToday(),
     ]);
     setLoading(false);
+  };
+
+  const fetchDailyToday = async () => {
+    try {
+      const dm = await obtenerMenuHoy();
+      setDailyMenuHoy(dm);
+    } catch {
+      /* noop */
+    }
   };
 
   const fetchReservations = async () => {
@@ -313,7 +333,8 @@ export default function Dashboard() {
         price: parseFloat(dishForm.price) || 0,
         category_id: Number(dishForm.category_id),
         image_url: dishForm.image_url || "",
-        is_available: dishForm.is_available
+        is_available: dishForm.is_available,
+        includes_entrada: dishForm.includes_entrada,
       };
 
       const res = editingDish
@@ -341,7 +362,7 @@ export default function Dashboard() {
 
       setShowAddDish(false);
       setEditingDish(null);
-      setDishForm({ name: "", description: "", price: "", category_id: categories[0]?.id ?? 1, image_url: "", is_available: true });
+      setDishForm({ name: "", description: "", price: "", category_id: categories[0]?.id ?? 1, image_url: "", is_available: true, includes_entrada: true });
       await fetchMenu();
     } catch (err) {
       console.error(err);
@@ -384,11 +405,24 @@ export default function Dashboard() {
       setMenuItems(prev => prev.map(d => (d.id === id ? { ...d, is_available: !current } : d)));
       const res = await apiFetch(`/menu/${id}/toggle`, { method: "PATCH" });
       if (!res.ok) throw new Error("No se pudo cambiar la disponibilidad del plato.");
-      await fetchMenu();
+      await Promise.all([fetchMenu(), fetchDailyToday()]);
     } catch (err) {
       console.error(err);
       await fetchMenu();
       alert(err instanceof Error ? err.message : "Error de conexión.");
+    }
+  };
+
+  const toggleEntradaHoy = async (ent: EntradaDetalle) => {
+    try {
+      const updated = await actualizarStockDiario({
+        entrada_nombre: ent.nombre,
+        disponible: !ent.disponible,
+      });
+      setDailyMenuHoy(updated);
+      await fetchMenu();
+    } catch (err) {
+      alert(err instanceof Error ? err.message : "No se pudo actualizar la entrada.");
     }
   };
 
@@ -412,7 +446,8 @@ export default function Dashboard() {
       price: dish.price.toString(),
       category_id: dish.category_id,
       image_url: dish.image_url || "",
-      is_available: dish.is_available
+      is_available: dish.is_available,
+      includes_entrada: dish.includes_entrada ?? (dish.category_id !== 2 && dish.category_id !== 7),
     });
     setShowAddDish(true);
     // Lleva al formulario para no tener que subir manualmente hasta arriba
@@ -762,7 +797,7 @@ export default function Dashboard() {
                 <button
                   onClick={() => {
                     setEditingDish(null);
-                    setDishForm({ name: "", description: "", price: "", category_id: categories[0]?.id ?? 1, image_url: "", is_available: true });
+                    setDishForm({ name: "", description: "", price: "", category_id: categories[0]?.id ?? 1, image_url: "", is_available: true, includes_entrada: true });
                     setShowAddDish(true);
                   }}
                   className="flex items-center gap-2 px-4 py-2.5 bg-primary hover:bg-primary/90 text-primary-foreground rounded-xl transition-all text-xs font-bold shadow-lg shadow-primary/20"
@@ -1072,6 +1107,55 @@ export default function Dashboard() {
           {/* TAB 4: GESTIÓN DE CARTA & MENÚ (Item 2) */}
           {activeTab === 'menu' && (
             <div className="space-y-6">
+              {/* Control Rápido de Hoy: Entradas y Menú del Día */}
+              <div className="bg-zinc-900/70 border border-amber-500/30 rounded-3xl p-4 sm:p-6 backdrop-blur-md space-y-4">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div>
+                    <h3 className="text-base font-black text-white flex items-center gap-2">
+                      <BookOpen className="w-4 h-4 text-amber-400" />
+                      Entradas de Hoy y Menú del Día
+                    </h3>
+                    <p className="text-xs text-zinc-400 mt-0.5">
+                      Marca aquí si una entrada se agotó (aplica para Menú del Día y Platos a la Carta).
+                    </p>
+                  </div>
+                  <Link
+                    href="/menu-diario"
+                    className="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-zinc-950 font-black text-xs transition inline-flex items-center gap-1.5 self-start sm:self-auto"
+                  >
+                    <Edit3 className="w-3.5 h-3.5" /> Configurar Menú de Hoy
+                  </Link>
+                </div>
+
+                <div className="flex flex-wrap gap-2.5">
+                  {(normalizarEntradas(dailyMenuHoy).length > 0
+                    ? normalizarEntradas(dailyMenuHoy)
+                    : [
+                        { nombre: "Sopa del Día", disponible: true },
+                        { nombre: "Papa a la Huancaína", disponible: true },
+                      ]
+                  ).map((ent) => (
+                    <button
+                      key={ent.nombre}
+                      type="button"
+                      onClick={() => toggleEntradaHoy(ent)}
+                      className={`px-3.5 py-2 rounded-xl text-xs font-bold border transition flex items-center gap-2 cursor-pointer ${
+                        ent.disponible
+                          ? "bg-emerald-500/15 text-emerald-300 border-emerald-500/30 hover:bg-emerald-500/25"
+                          : "bg-rose-500/20 text-rose-300 border-rose-500/40 hover:bg-rose-500/30"
+                      }`}
+                    >
+                      <span>{ent.nombre}</span>
+                      <span className={`px-2 py-0.5 rounded-md text-[10px] font-black ${
+                        ent.disponible ? "bg-emerald-500 text-zinc-950" : "bg-rose-500 text-white"
+                      }`}>
+                        {ent.disponible ? "Disponible" : "AGOTADA"}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
               {/* Formulario de agregar/editar plato */}
               <AnimatePresence>
                 {showAddDish && (
@@ -1124,7 +1208,14 @@ export default function Dashboard() {
                         <label className="block text-xs font-semibold text-zinc-400 mb-1.5">Categoría</label>
                         <select
                           value={dishForm.category_id}
-                          onChange={(e) => setDishForm({ ...dishForm, category_id: Number(e.target.value) })}
+                          onChange={(e) => {
+                            const catId = Number(e.target.value);
+                            setDishForm({
+                              ...dishForm,
+                              category_id: catId,
+                              includes_entrada: editingDish ? dishForm.includes_entrada : (catId !== 2 && catId !== 7),
+                            });
+                          }}
                           className="w-full bg-zinc-950 border border-white/10 rounded-xl px-4 py-2.5 text-sm text-white focus:outline-none focus:border-primary"
                         >
                           {categories.map((c) => (
@@ -1143,6 +1234,18 @@ export default function Dashboard() {
                           <option value="true">Disponible en Menú</option>
                           <option value="false">Agotado / No disponible</option>
                         </select>
+                      </div>
+
+                      <div className="md:col-span-2">
+                        <label className="flex items-center gap-2.5 cursor-pointer bg-zinc-950/70 border border-white/10 rounded-xl px-4 py-2.5 text-xs font-semibold text-zinc-200">
+                          <input
+                            type="checkbox"
+                            checked={dishForm.includes_entrada}
+                            onChange={(e) => setDishForm({ ...dishForm, includes_entrada: e.target.checked })}
+                            className="w-4 h-4 accent-amber-500 rounded"
+                          />
+                          <span>Este plato incluye Entrada a elección (Sopa / Huancaína / Entrada del día)</span>
+                        </label>
                       </div>
 
                       <div className="md:col-span-2">
@@ -1293,9 +1396,14 @@ export default function Dashboard() {
                               <div className="text-xs text-zinc-400 line-clamp-1">{dish.description}</div>
                             </td>
                             <td className="py-4 px-4">
-                              <span className="px-2.5 py-1 bg-zinc-800 rounded-lg text-xs font-medium border border-white/5">
+                              <span className="px-2.5 py-1 bg-zinc-800 rounded-lg text-xs font-medium border border-white/5 inline-block">
                                 {cat}
                               </span>
+                              {(dish.includes_entrada ?? (dish.category_id !== 2 && dish.category_id !== 7)) && (
+                                <span className="ml-1.5 px-2 py-0.5 bg-amber-500/15 text-amber-300 border border-amber-500/25 rounded-md text-[10px] font-bold">
+                                  Inc. Entrada
+                                </span>
+                              )}
                             </td>
                             <td className="py-4 px-4 font-black text-primary">
                               S/ {dish.price.toFixed(2)}

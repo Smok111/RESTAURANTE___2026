@@ -1,10 +1,34 @@
 "use client";
 
 import { apiFetch } from "@/lib/api";
+import {
+  MenuDia,
+  EntradaDetalle,
+  obtenerMenuHoy,
+  actualizarStockDiario,
+  togglePlatoCarta,
+  normalizarEntradas,
+} from "@/lib/menuDiario";
 
-import { useEffect, useState, useRef } from "react";
+import { useEffect, useState, useRef, useMemo } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { ChefHat, CheckCircle2, Clock, AlertCircle, Play, Volume2, VolumeX, BellRing, Users, LogOut } from "lucide-react";
+import {
+  ChefHat,
+  CheckCircle2,
+  Clock,
+  AlertCircle,
+  Play,
+  Volume2,
+  VolumeX,
+  BellRing,
+  Users,
+  LogOut,
+  SlidersHorizontal,
+  Search,
+  X,
+  Soup,
+  UtensilsCrossed,
+} from "lucide-react";
 import Link from "next/link";
 import Logo from "@/components/Logo";
 
@@ -24,12 +48,34 @@ type KitchenOrder = {
   items: OrderItem[];
 };
 
+type StockMenuItem = {
+  id: number;
+  name: string;
+  price: number;
+  category_id: number;
+  is_available: boolean;
+};
+
+type StockCategory = {
+  id: number;
+  name: string;
+};
+
 export default function Cocina() {
   const [user, setUser] = useState<any>(null);
   const [orders, setOrders] = useState<KitchenOrder[]>([]);
   const [loading, setLoading] = useState(true);
   const [soundEnabled, setSoundEnabled] = useState(true);
   const [hasNewAlert, setHasNewAlert] = useState(false);
+
+  // Panel de Control de Stock / Agotados para Cocina
+  const [stockOpen, setStockOpen] = useState(false);
+  const [stockDailyMenu, setStockDailyMenu] = useState<MenuDia | null>(null);
+  const [stockMenuItems, setStockMenuItems] = useState<StockMenuItem[]>([]);
+  const [stockCategories, setStockCategories] = useState<StockCategory[]>([]);
+  const [stockSearch, setStockSearch] = useState("");
+  const [stockCat, setStockCat] = useState<number | "all">("all");
+  const [togglingKey, setTogglingKey] = useState<string | null>(null);
   
   const knownOrderIds = useRef<Set<number>>(new Set());
   const isFirstLoad = useRef(true);
@@ -129,11 +175,94 @@ export default function Cocina() {
     }
   };
 
+  const fetchStockData = async () => {
+    try {
+      const [dm, resM, resC] = await Promise.all([
+        obtenerMenuHoy().catch(() => null),
+        apiFetch("/menu", { cache: "no-store" }),
+        apiFetch("/categories", { cache: "no-store" }),
+      ]);
+      setStockDailyMenu(dm);
+      if (resM.ok) setStockMenuItems((await resM.json()) || []);
+      if (resC.ok) setStockCategories((await resC.json()) || []);
+    } catch (err) {
+      console.error("Error cargando stock:", err);
+    }
+  };
+
   useEffect(() => {
     fetchOrders();
+    fetchStockData();
     const interval = setInterval(fetchOrders, 3000); // Polling cada 3 segundos
-    return () => clearInterval(interval);
+    const stockInterval = setInterval(fetchStockData, 10000);
+    return () => {
+      clearInterval(interval);
+      clearInterval(stockInterval);
+    };
   }, [soundEnabled]);
+
+  const entradasHoy: EntradaDetalle[] = useMemo(() => {
+    const dmEntradas = normalizarEntradas(stockDailyMenu);
+    if (dmEntradas.length > 0) return dmEntradas;
+    const cat2 = stockMenuItems.filter((m) => m.category_id === 2);
+    if (cat2.length > 0) {
+      return cat2.map((m) => ({ nombre: m.name, disponible: m.is_available }));
+    }
+    return [
+      { nombre: "Sopa del Día", disponible: true },
+      { nombre: "Papa a la Huancaína", disponible: true },
+    ];
+  }, [stockDailyMenu, stockMenuItems]);
+
+  const agotadosCount = useMemo(() => {
+    const entAgotadas = entradasHoy.filter((e) => !e.disponible).length;
+    const platosAgotados = stockMenuItems.filter((m) => m.category_id !== 2 && !m.is_available).length;
+    return entAgotadas + platosAgotados;
+  }, [entradasHoy, stockMenuItems]);
+
+  const filteredStockItems = useMemo(() => {
+    const q = stockSearch.trim().toLowerCase();
+    return stockMenuItems.filter((m) => {
+      if (m.category_id === 2) return false; // Las entradas van en el bloque superior
+      if (stockCat !== "all" && m.category_id !== stockCat) return false;
+      if (q && !m.name.toLowerCase().includes(q)) return false;
+      return true;
+    });
+  }, [stockMenuItems, stockCat, stockSearch]);
+
+  const handleToggleEntrada = async (ent: EntradaDetalle) => {
+    const key = `ent:${ent.nombre}`;
+    setTogglingKey(key);
+    try {
+      const updated = await actualizarStockDiario({
+        entrada_nombre: ent.nombre,
+        disponible: !ent.disponible,
+      });
+      setStockDailyMenu(updated);
+      await fetchStockData();
+    } catch (err) {
+      alert(err instanceof Error ? err.message : "No se pudo actualizar la entrada");
+    } finally {
+      setTogglingKey(null);
+    }
+  };
+
+  const handleTogglePlato = async (item: StockMenuItem) => {
+    const key = `plato:${item.id}`;
+    setTogglingKey(key);
+    try {
+      setStockMenuItems((prev) =>
+        prev.map((p) => (p.id === item.id ? { ...p, is_available: !item.is_available } : p))
+      );
+      await togglePlatoCarta(item.id);
+      await fetchStockData();
+    } catch (err) {
+      await fetchStockData();
+      alert(err instanceof Error ? err.message : "No se pudo actualizar el plato");
+    } finally {
+      setTogglingKey(null);
+    }
+  };
 
   const updateStatus = async (id: number, newStatus: string) => {
     try {
@@ -185,7 +314,29 @@ export default function Cocina() {
           </div>
 
 
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2 sm:gap-3 flex-wrap justify-end">
+            {/* Botón Control de Agotados / Stock */}
+            <button
+              onClick={() => {
+                setStockOpen(true);
+                fetchStockData();
+              }}
+              className={`flex items-center gap-2 px-3 sm:px-4 py-2 rounded-xl text-xs font-bold transition-all border cursor-pointer ${
+                agotadosCount > 0
+                  ? "bg-rose-500/20 text-rose-300 border-rose-500/40 hover:bg-rose-500/30"
+                  : "bg-zinc-800 text-zinc-200 border-white/10 hover:border-amber-500/40 hover:text-amber-300"
+              }`}
+              title="Marcar entradas o platos agotados"
+            >
+              <SlidersHorizontal className="w-4 h-4" />
+              <span>Agotados / Stock</span>
+              {agotadosCount > 0 && (
+                <span className="px-1.5 py-0.5 rounded-full bg-rose-500 text-white text-[10px] font-black">
+                  {agotadosCount}
+                </span>
+              )}
+            </button>
+
             {/* Botón de Sonido */}
             <button
               onClick={() => {
@@ -338,6 +489,178 @@ export default function Cocina() {
           </div>
         )}
       </div>
+
+      {/* PANEL DE CONTROL DE AGOTADOS (ENTRADAS Y PLATOS) */}
+      <AnimatePresence>
+        {stockOpen && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-black/80 backdrop-blur-md">
+            <motion.div
+              initial={{ opacity: 0, scale: 0.96, y: 12 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.96, y: 12 }}
+              className="bg-zinc-900 border border-white/10 rounded-3xl w-full max-w-4xl max-h-[90vh] flex flex-col overflow-hidden shadow-2xl"
+            >
+              <div className="p-4 sm:p-6 border-b border-white/10 flex items-center justify-between gap-3 bg-zinc-950/70">
+                <div>
+                  <h2 className="text-lg sm:text-xl font-black text-white flex items-center gap-2">
+                    <SlidersHorizontal className="w-5 h-5 text-amber-400" />
+                    Control de Agotados en Cocina
+                  </h2>
+                  <p className="text-xs text-zinc-400 mt-0.5">
+                    Marca en 1 toque cuando se acabe una entrada o un plato. Los meseros lo ven al instante.
+                  </p>
+                </div>
+                <button
+                  onClick={() => setStockOpen(false)}
+                  className="p-2 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-zinc-300"
+                  aria-label="Cerrar"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-6 custom-scrollbar">
+                {/* Bloque 1: Entradas de Hoy */}
+                <div className="bg-zinc-950/80 border border-amber-500/25 rounded-2xl p-4 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <h3 className="text-sm font-black text-amber-400 uppercase tracking-wider flex items-center gap-2">
+                      <Soup className="w-4 h-4" /> Entradas de Hoy
+                    </h3>
+                    <span className="text-[11px] text-zinc-400">
+                      {entradasHoy.filter((e) => e.disponible).length}/{entradasHoy.length} disponibles
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    {entradasHoy.map((ent) => {
+                      const busy = togglingKey === `ent:${ent.nombre}`;
+                      return (
+                        <button
+                          key={ent.nombre}
+                          type="button"
+                          disabled={busy}
+                          onClick={() => handleToggleEntrada(ent)}
+                          className={`p-4 rounded-2xl border text-left flex items-center justify-between gap-3 transition cursor-pointer ${
+                            ent.disponible
+                              ? "bg-emerald-500/10 border-emerald-500/30 hover:bg-emerald-500/20"
+                              : "bg-rose-500/15 border-rose-500/40 hover:bg-rose-500/25"
+                          }`}
+                        >
+                          <div className="min-w-0">
+                            <div className={`font-bold text-sm truncate ${ent.disponible ? "text-white" : "text-rose-200 line-through"}`}>
+                              {ent.nombre}
+                            </div>
+                            <div className="text-[11px] text-zinc-400">
+                              Toca para marcar como {ent.disponible ? "agotada" : "disponible"}
+                            </div>
+                          </div>
+                          <span
+                            className={`px-3 py-1.5 rounded-xl text-xs font-black shrink-0 ${
+                              ent.disponible
+                                ? "bg-emerald-500 text-zinc-950"
+                                : "bg-rose-500 text-white"
+                            }`}
+                          >
+                            {busy ? "..." : ent.disponible ? "Disponible" : "AGOTADA"}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Bloque 2: Platos (Menú del Día y Carta) */}
+                <div className="space-y-4">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <h3 className="text-sm font-black text-white uppercase tracking-wider flex items-center gap-2">
+                      <UtensilsCrossed className="w-4 h-4 text-primary" /> Platos (Menú del Día y Carta)
+                    </h3>
+                    <div className="relative w-full sm:w-64">
+                      <Search className="w-4 h-4 text-zinc-500 absolute left-3 top-2.5" />
+                      <input
+                        type="text"
+                        value={stockSearch}
+                        onChange={(e) => setStockSearch(e.target.value)}
+                        placeholder="Buscar plato..."
+                        className="w-full pl-9 pr-3 py-2 bg-zinc-950 border border-white/10 rounded-xl text-xs text-white focus:outline-none focus:border-amber-500"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Filtro de categorías */}
+                  <div className="flex gap-2 overflow-x-auto pb-1 custom-scrollbar">
+                    <button
+                      type="button"
+                      onClick={() => setStockCat("all")}
+                      className={`px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap ${
+                        stockCat === "all"
+                          ? "bg-primary text-primary-foreground"
+                          : "bg-zinc-950 text-zinc-400 border border-white/5 hover:text-white"
+                      }`}
+                    >
+                      Todos
+                    </button>
+                    {stockCategories
+                      .filter((c) => c.id !== 2)
+                      .map((c) => (
+                        <button
+                          key={c.id}
+                          type="button"
+                          onClick={() => setStockCat(c.id)}
+                          className={`px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap ${
+                            stockCat === c.id
+                              ? "bg-primary text-primary-foreground"
+                              : "bg-zinc-950 text-zinc-400 border border-white/5 hover:text-white"
+                          }`}
+                        >
+                          {c.name}
+                        </button>
+                      ))}
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    {filteredStockItems.map((item) => {
+                      const busy = togglingKey === `plato:${item.id}`;
+                      const catName =
+                        stockCategories.find((c) => c.id === item.category_id)?.name || "Carta";
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          disabled={busy}
+                          onClick={() => handleTogglePlato(item)}
+                          className={`p-3.5 rounded-2xl border text-left flex items-center justify-between gap-3 transition cursor-pointer ${
+                            item.is_available
+                              ? "bg-zinc-950/70 border-white/10 hover:border-emerald-500/40"
+                              : "bg-rose-950/25 border-rose-500/40"
+                          }`}
+                        >
+                          <div className="min-w-0">
+                            <div className={`font-bold text-sm truncate ${item.is_available ? "text-white" : "text-rose-200 line-through"}`}>
+                              {item.name}
+                            </div>
+                            <div className="text-[11px] text-zinc-400 truncate">
+                              {catName} • S/ {Number(item.price).toFixed(2)}
+                            </div>
+                          </div>
+                          <span
+                            className={`px-3 py-1.5 rounded-xl text-xs font-black shrink-0 ${
+                              item.is_available
+                                ? "bg-emerald-500/20 text-emerald-400 border border-emerald-500/30"
+                                : "bg-rose-500 text-white"
+                            }`}
+                          >
+                            {busy ? "..." : item.is_available ? "Disponible" : "AGOTADO"}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
     </div>
   );
 }

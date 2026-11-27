@@ -48,6 +48,12 @@ func tokenTTL() time.Duration {
 	return 720 * time.Hour
 }
 
+var peruTZ = time.FixedZone("PET", -5*3600)
+
+func todayFechaLima() string {
+	return time.Now().In(peruTZ).Format("2006-01-02")
+}
+
 func jsonError(c *fiber.Ctx) error {
 	return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Error interno del servidor"})
 }
@@ -115,6 +121,7 @@ func main() {
 	api.Get("/menu", getMenu)
 	api.Get("/categories", getCategories)
 	api.Get("/daily-menus", getDailyMenus)
+	api.Get("/daily-menus/today", getTodayDailyMenu)
 	api.Get("/daily-menus/:fecha", getDailyMenuByFecha)
 
 	// ---------- Rutas protegidas (JWT + RBAC) ----------
@@ -128,18 +135,19 @@ func main() {
 	adminOCocina := middleware.RequireRoles(middleware.RolAdministrador, middleware.RolCocinero)
 	personal := middleware.RequireRoles(middleware.RolAdministrador, middleware.RolMesero, middleware.RolCajero, middleware.RolCocinero)
 
-	// Menú y categorías (gestión) — solo Administrador
+	// Menú y categorías (gestión) — Administrador (y disponibilidad para Cocinero)
 	priv.Post("/menu", admin, createMenuItem)
 	priv.Put("/menu/:id", admin, updateMenuItem)
-	priv.Patch("/menu/:id/toggle", admin, toggleMenuItemAvailability)
+	priv.Patch("/menu/:id/toggle", adminOCocina, toggleMenuItemAvailability)
 	priv.Delete("/menu/:id", admin, deleteMenuItem)
 	priv.Post("/categories", admin, createCategory)
 	priv.Put("/categories/:id", admin, updateCategory)
 	priv.Delete("/categories/:id", admin, deleteCategory)
 	priv.Post("/upload", admin, uploadImage)
 
-	// Menú Diario (gestión) — solo Administrador
+	// Menú Diario (gestión Admin; control de agotados Admin + Cocinero)
 	priv.Post("/daily-menus", admin, saveDailyMenu)
+	priv.Patch("/daily-menus/today/stock", adminOCocina, updateDailyStock)
 	priv.Delete("/daily-menus/:id", admin, deleteDailyMenu)
 
 	// Clientes — Administrador / Cajero
@@ -190,7 +198,7 @@ func main() {
 }
 
 func getMenu(c *fiber.Ctx) error {
-	rows, err := database.DB.Query("SELECT id, name, COALESCE(description, ''), price::float8, category_id, is_available, COALESCE(image_url, '') FROM menu_items ORDER BY id ASC")
+	rows, err := database.DB.Query("SELECT id, name, COALESCE(description, ''), price::float8, category_id, is_available, COALESCE(includes_entrada, TRUE), COALESCE(image_url, '') FROM menu_items ORDER BY id ASC")
 	if err != nil {
 		return c.Status(500).JSON(fiber.Map{"error": err.Error()})
 	}
@@ -201,20 +209,21 @@ func getMenu(c *fiber.Ctx) error {
 		var id, categoryId int
 		var name, description, imageUrl string
 		var price float64
-		var isAvailable bool
+		var isAvailable, includesEntrada bool
 
-		if err := rows.Scan(&id, &name, &description, &price, &categoryId, &isAvailable, &imageUrl); err != nil {
+		if err := rows.Scan(&id, &name, &description, &price, &categoryId, &isAvailable, &includesEntrada, &imageUrl); err != nil {
 			continue
 		}
 
 		menu = append(menu, fiber.Map{
-			"id":           id,
-			"name":         name,
-			"description":  description,
-			"price":        price,
-			"category_id":  categoryId,
-			"image_url":    imageUrl,
-			"is_available": isAvailable,
+			"id":               id,
+			"name":             name,
+			"description":      description,
+			"price":            price,
+			"category_id":      categoryId,
+			"image_url":        imageUrl,
+			"is_available":     isAvailable,
+			"includes_entrada": includesEntrada,
 		})
 	}
 
@@ -268,6 +277,28 @@ func createOrder(c *fiber.Ctx) error {
 	tx, err := database.DB.Begin()
 	if err != nil {
 		return c.Status(500).JSON(fiber.Map{"error": "Database error: " + err.Error()})
+	}
+
+	// Validar que ningún plato haya sido marcado como agotado justo antes de enviar
+	var agotados []string
+	for _, item := range req.Items {
+		var itemName string
+		var isAvail bool
+		errAvail := tx.QueryRow("SELECT name, is_available FROM menu_items WHERE id = $1", item.MenuItemID).Scan(&itemName, &isAvail)
+		if errAvail != nil {
+			tx.Rollback()
+			return c.Status(400).JSON(fiber.Map{"error": fmt.Sprintf("Plato no encontrado (ID %d)", item.MenuItemID)})
+		}
+		if !isAvail {
+			agotados = append(agotados, itemName)
+		}
+	}
+	if len(agotados) > 0 {
+		tx.Rollback()
+		return c.Status(409).JSON(fiber.Map{
+			"error":    "Estos platos acaban de agotarse en cocina: " + strings.Join(agotados, ", "),
+			"agotados": agotados,
+		})
 	}
 
 	var orderId int64
@@ -610,12 +641,13 @@ func getKitchenOrders(c *fiber.Ctx) error {
 
 // Modelos para peticiones
 type MenuItemRequest struct {
-	Name        string  `json:"name" validate:"required,min=2,max=150"`
-	Description string  `json:"description" validate:"max=1000"`
-	Price       float64 `json:"price" validate:"required,gt=0"`
-	CategoryID  int     `json:"category_id" validate:"required,gt=0"`
-	ImageURL    string  `json:"image_url" validate:"max=255"`
-	IsAvailable bool    `json:"is_available"`
+	Name            string  `json:"name" validate:"required,min=2,max=150"`
+	Description     string  `json:"description" validate:"max=1000"`
+	Price           float64 `json:"price" validate:"required,gt=0"`
+	CategoryID      int     `json:"category_id" validate:"required,gt=0"`
+	ImageURL        string  `json:"image_url" validate:"max=255"`
+	IsAvailable     bool    `json:"is_available"`
+	IncludesEntrada *bool   `json:"includes_entrada"`
 }
 
 type PaymentSplitRequest struct {
@@ -699,13 +731,17 @@ func createMenuItem(c *fiber.Ctx) error {
 	if errs := validation.ValidateStruct(&req); errs != nil {
 		return c.Status(400).JSON(fiber.Map{"error": "Datos inválidos", "details": errs})
 	}
+	includesEntrada := req.CategoryID != 2 && req.CategoryID != 7
+	if req.IncludesEntrada != nil {
+		includesEntrada = *req.IncludesEntrada
+	}
 	var id int64
-	err := database.DB.QueryRow("INSERT INTO menu_items (name, description, price, category_id, image_url, is_available) VALUES ($1, $2, $3, $4, $5, $6) RETURNING id",
-		req.Name, req.Description, req.Price, req.CategoryID, req.ImageURL, req.IsAvailable).Scan(&id)
+	err := database.DB.QueryRow("INSERT INTO menu_items (name, description, price, category_id, image_url, is_available, includes_entrada) VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id",
+		req.Name, req.Description, req.Price, req.CategoryID, req.ImageURL, req.IsAvailable, includesEntrada).Scan(&id)
 	if err != nil {
 		return c.Status(500).JSON(fiber.Map{"error": err.Error()})
 	}
-	return c.Status(201).JSON(fiber.Map{"message": "Plato creado exitosamente", "id": id, "image_url": req.ImageURL})
+	return c.Status(201).JSON(fiber.Map{"message": "Plato creado exitosamente", "id": id, "image_url": req.ImageURL, "includes_entrada": includesEntrada})
 }
 
 func updateMenuItem(c *fiber.Ctx) error {
@@ -717,21 +753,44 @@ func updateMenuItem(c *fiber.Ctx) error {
 	if errs := validation.ValidateStruct(&req); errs != nil {
 		return c.Status(400).JSON(fiber.Map{"error": "Datos inválidos", "details": errs})
 	}
-	_, err := database.DB.Exec("UPDATE menu_items SET name = $1, description = $2, price = $3, category_id = $4, image_url = $5, is_available = $6 WHERE id = $7",
-		req.Name, req.Description, req.Price, req.CategoryID, req.ImageURL, req.IsAvailable, id)
-	if err != nil {
-		return c.Status(500).JSON(fiber.Map{"error": err.Error()})
+	if req.IncludesEntrada != nil {
+		_, err := database.DB.Exec("UPDATE menu_items SET name = $1, description = $2, price = $3, category_id = $4, image_url = $5, is_available = $6, includes_entrada = $7 WHERE id = $8",
+			req.Name, req.Description, req.Price, req.CategoryID, req.ImageURL, req.IsAvailable, *req.IncludesEntrada, id)
+		if err != nil {
+			return c.Status(500).JSON(fiber.Map{"error": err.Error()})
+		}
+	} else {
+		_, err := database.DB.Exec("UPDATE menu_items SET name = $1, description = $2, price = $3, category_id = $4, image_url = $5, is_available = $6 WHERE id = $7",
+			req.Name, req.Description, req.Price, req.CategoryID, req.ImageURL, req.IsAvailable, id)
+		if err != nil {
+			return c.Status(500).JSON(fiber.Map{"error": err.Error()})
+		}
 	}
 	return c.JSON(fiber.Map{"message": "Plato actualizado exitosamente"})
 }
 
 func toggleMenuItemAvailability(c *fiber.Ctx) error {
-	id := c.Params("id")
-	_, err := database.DB.Exec("UPDATE menu_items SET is_available = NOT is_available WHERE id = $1", id)
+	idStr := c.Params("id")
+	var itemID int64
+	var itemName string
+	var categoryID int
+	var newAvailable bool
+	err := database.DB.QueryRow("UPDATE menu_items SET is_available = NOT is_available WHERE id = $1 RETURNING id, name, category_id, is_available", idStr).
+		Scan(&itemID, &itemName, &categoryID, &newAvailable)
 	if err != nil {
+		if err == sql.ErrNoRows {
+			return c.Status(404).JSON(fiber.Map{"error": "Plato no encontrado"})
+		}
 		return c.Status(500).JSON(fiber.Map{"error": err.Error()})
 	}
-	return c.JSON(fiber.Map{"message": "Disponibilidad actualizada"})
+
+	syncMenuItemToTodayDailyMenu(itemID, itemName, categoryID, newAvailable)
+
+	return c.JSON(fiber.Map{
+		"message":      "Disponibilidad actualizada",
+		"id":           itemID,
+		"is_available": newAvailable,
+	})
 }
 
 func deleteMenuItem(c *fiber.Ctx) error {
@@ -1291,8 +1350,14 @@ func deleteCategory(c *fiber.Ctx) error {
 
 // ------------------- Menú Diario -------------------
 
+type DailyEntrada struct {
+	Nombre     string `json:"nombre"`
+	Disponible bool   `json:"disponible"`
+}
+
 type DailyPlato struct {
 	ID          int64   `json:"id"`
+	MenuItemID  int64   `json:"menu_item_id,omitempty"`
 	Nombre      string  `json:"nombre"`
 	Descripcion string  `json:"descripcion,omitempty"`
 	Precio      float64 `json:"precio"`
@@ -1302,30 +1367,246 @@ type DailyPlato struct {
 }
 
 type DailyMenuRequest struct {
-	Fecha      string       `json:"fecha" validate:"required"`
-	Activo     bool         `json:"activo"`
-	PrecioMenu float64      `json:"precio_menu" validate:"gte=0"`
-	Entradas   []string     `json:"entradas"`
-	Platos     []DailyPlato `json:"platos"`
-	Notas      string       `json:"notas" validate:"max=1000"`
+	Fecha           string         `json:"fecha" validate:"required"`
+	Activo          bool           `json:"activo"`
+	PrecioMenu      float64        `json:"precio_menu" validate:"gte=0"`
+	Entradas        []string       `json:"entradas"`
+	EntradasDetalle []DailyEntrada `json:"entradas_detalle"`
+	Platos          []DailyPlato   `json:"platos"`
+	Notas           string         `json:"notas" validate:"max=1000"`
+}
+
+type DailyStockUpdateRequest struct {
+	Fecha         string `json:"fecha"`
+	EntradaNombre string `json:"entrada_nombre"`
+	PlatoID       int64  `json:"plato_id"`
+	Disponible    bool   `json:"disponible"`
+}
+
+func parseEntradasJSON(raw string) []DailyEntrada {
+	var detailed []DailyEntrada
+	if err := json.Unmarshal([]byte(raw), &detailed); err == nil && len(detailed) > 0 {
+		// Si viene un array de strings, json.Unmarshal a []DailyEntrada falla o deja Nombre vacío.
+		if detailed[0].Nombre != "" {
+			return detailed
+		}
+	}
+	var legacy []string
+	if err := json.Unmarshal([]byte(raw), &legacy); err == nil {
+		res := make([]DailyEntrada, 0, len(legacy))
+		for _, nombre := range legacy {
+			if strings.TrimSpace(nombre) != "" {
+				res = append(res, DailyEntrada{Nombre: strings.TrimSpace(nombre), Disponible: true})
+			}
+		}
+		return res
+	}
+	return []DailyEntrada{}
+}
+
+func normalizeDailyEntradas(req *DailyMenuRequest, existingRaw string) []DailyEntrada {
+	if len(req.EntradasDetalle) > 0 {
+		res := make([]DailyEntrada, 0, len(req.EntradasDetalle))
+		for _, e := range req.EntradasDetalle {
+			n := strings.TrimSpace(e.Nombre)
+			if n != "" {
+				res = append(res, DailyEntrada{Nombre: n, Disponible: e.Disponible})
+			}
+		}
+		return res
+	}
+	prevMap := make(map[string]bool)
+	for _, prev := range parseEntradasJSON(existingRaw) {
+		prevMap[strings.ToLower(strings.TrimSpace(prev.Nombre))] = prev.Disponible
+	}
+	res := make([]DailyEntrada, 0, len(req.Entradas))
+	for _, s := range req.Entradas {
+		n := strings.TrimSpace(s)
+		if n == "" {
+			continue
+		}
+		disp := true
+		if prevDisp, ok := prevMap[strings.ToLower(n)]; ok {
+			disp = prevDisp
+		}
+		res = append(res, DailyEntrada{Nombre: n, Disponible: disp})
+	}
+	return res
 }
 
 func dailyMenuMapBool(id int64, fecha string, activo bool, precio float64, entradasJSON, platosJSON, notas, createdAt string) fiber.Map {
-	entradas := []string{}
-	_ = json.Unmarshal([]byte(entradasJSON), &entradas)
+	entradasDetalle := parseEntradasJSON(entradasJSON)
+	entradas := make([]string, 0, len(entradasDetalle))
+	for _, e := range entradasDetalle {
+		entradas = append(entradas, e.Nombre)
+	}
 
 	platos := []DailyPlato{}
 	_ = json.Unmarshal([]byte(platosJSON), &platos)
 
 	return fiber.Map{
-		"id":          id,
-		"fecha":       fecha,
-		"activo":      activo,
-		"precio_menu": precio,
-		"entradas":    entradas,
-		"platos":      platos,
-		"notas":       notas,
-		"created_at":  createdAt,
+		"id":               id,
+		"fecha":            fecha,
+		"activo":           activo,
+		"precio_menu":      precio,
+		"entradas":         entradas,
+		"entradas_detalle": entradasDetalle,
+		"platos":           platos,
+		"notas":            notas,
+		"created_at":       createdAt,
+	}
+}
+
+func normalizeDishBaseName(name string) string {
+	n := strings.ToLower(strings.TrimSpace(name))
+	n = strings.TrimSuffix(n, "(menú)")
+	n = strings.TrimSuffix(n, "(menu)")
+	return strings.TrimSpace(n)
+}
+
+// syncDailyMenuToMenuItems asegura que los platos del menú del día tengan una fila en menu_items
+// (categoría 1) y, cuando la fecha corresponde a hoy, sincroniza disponibilidad con comandas.
+func syncDailyMenuToMenuItems(fecha string, activo bool, platos []DailyPlato) []DailyPlato {
+	isToday := fecha == todayFechaLima()
+	activeIDs := make(map[int64]bool)
+
+	for i := range platos {
+		p := &platos[i]
+		if p.Categoria != "" && p.Categoria != "Segundo" {
+			continue
+		}
+		nombre := strings.TrimSpace(p.Nombre)
+		if nombre == "" {
+			continue
+		}
+		desc := strings.TrimSpace(p.Descripcion)
+		if desc == "" {
+			desc = "Plato del Menú del Día. Incluye entrada a elección."
+		}
+		img := strings.TrimSpace(p.ImagenURL)
+		if img == "" {
+			img = "/images/lomo_saltado.png"
+		}
+		precio := p.Precio
+		if precio <= 0 {
+			precio = 10.0
+		}
+		availForMenuItems := isToday && activo && p.Disponible
+
+		var foundID int64
+		if p.MenuItemID > 0 {
+			err := database.DB.QueryRow("SELECT id FROM menu_items WHERE id = $1", p.MenuItemID).Scan(&foundID)
+			if err != nil {
+				foundID = 0
+			}
+		}
+		if foundID == 0 {
+			base := normalizeDishBaseName(nombre)
+			rows, err := database.DB.Query("SELECT id, name FROM menu_items WHERE category_id = 1")
+			if err == nil {
+				for rows.Next() {
+					var cid int64
+					var cname string
+					if err := rows.Scan(&cid, &cname); err == nil {
+						if normalizeDishBaseName(cname) == base {
+							foundID = cid
+							break
+						}
+					}
+				}
+				rows.Close()
+			}
+		}
+
+		if foundID > 0 {
+			p.MenuItemID = foundID
+			if isToday {
+				_, _ = database.DB.Exec(
+					"UPDATE menu_items SET name = $1, description = $2, price = $3, is_available = $4, includes_entrada = TRUE WHERE id = $5",
+					nombre, desc, precio, availForMenuItems, foundID,
+				)
+			}
+		} else {
+			var newID int64
+			err := database.DB.QueryRow(
+				"INSERT INTO menu_items (category_id, name, description, price, image_url, is_available, includes_entrada) VALUES (1, $1, $2, $3, $4, $5, TRUE) RETURNING id",
+				nombre, desc, precio, img, availForMenuItems,
+			).Scan(&newID)
+			if err == nil {
+				p.MenuItemID = newID
+			}
+		}
+
+		if p.MenuItemID > 0 {
+			activeIDs[p.MenuItemID] = true
+		}
+	}
+
+	if isToday {
+		rows, err := database.DB.Query("SELECT id FROM menu_items WHERE category_id = 1")
+		if err == nil {
+			var toDisable []int64
+			for rows.Next() {
+				var cid int64
+				if err := rows.Scan(&cid); err == nil && !activeIDs[cid] {
+					toDisable = append(toDisable, cid)
+				}
+			}
+			rows.Close()
+			for _, cid := range toDisable {
+				_, _ = database.DB.Exec("UPDATE menu_items SET is_available = FALSE WHERE id = $1", cid)
+			}
+		}
+	}
+
+	return platos
+}
+
+func syncMenuItemToTodayDailyMenu(itemID int64, itemName string, categoryID int, newAvailable bool) {
+	if categoryID != 1 && categoryID != 2 {
+		return
+	}
+	today := todayFechaLima()
+	var id int64
+	var entradasJSON, platosJSON string
+	err := database.DB.QueryRow("SELECT id, COALESCE(entradas, '[]'), COALESCE(platos, '[]') FROM daily_menus WHERE fecha = $1 LIMIT 1", today).
+		Scan(&id, &entradasJSON, &platosJSON)
+	if err != nil {
+		return
+	}
+
+	if categoryID == 1 {
+		var platos []DailyPlato
+		if err := json.Unmarshal([]byte(platosJSON), &platos); err != nil {
+			return
+		}
+		changed := false
+		for i := range platos {
+			if platos[i].MenuItemID == itemID || normalizeDishBaseName(platos[i].Nombre) == normalizeDishBaseName(itemName) {
+				platos[i].Disponible = newAvailable
+				if platos[i].MenuItemID == 0 {
+					platos[i].MenuItemID = itemID
+				}
+				changed = true
+			}
+		}
+		if changed {
+			updated, _ := json.Marshal(platos)
+			_, _ = database.DB.Exec("UPDATE daily_menus SET platos = $1 WHERE id = $2", string(updated), id)
+		}
+	} else if categoryID == 2 {
+		entradas := parseEntradasJSON(entradasJSON)
+		changed := false
+		for i := range entradas {
+			if strings.EqualFold(strings.TrimSpace(entradas[i].Nombre), strings.TrimSpace(itemName)) {
+				entradas[i].Disponible = newAvailable
+				changed = true
+			}
+		}
+		if changed {
+			updated, _ := json.Marshal(entradas)
+			_, _ = database.DB.Exec("UPDATE daily_menus SET entradas = $1 WHERE id = $2", string(updated), id)
+		}
 	}
 }
 
@@ -1352,8 +1633,7 @@ func getDailyMenus(c *fiber.Ctx) error {
 	return c.JSON(menus)
 }
 
-func getDailyMenuByFecha(c *fiber.Ctx) error {
-	fecha := c.Params("fecha")
+func fetchDailyMenuByFecha(fecha string) (fiber.Map, error) {
 	var id int64
 	var fechaDB, entradasJSON, platosJSON, notas, createdAt string
 	var activo bool
@@ -1363,6 +1643,29 @@ func getDailyMenuByFecha(c *fiber.Ctx) error {
 		FROM daily_menus WHERE fecha = $1 LIMIT 1`, fecha).
 		Scan(&id, &fechaDB, &activo, &precio, &entradasJSON, &platosJSON, &notas, &createdAt)
 	if err != nil {
+		return nil, err
+	}
+	return dailyMenuMapBool(id, fechaDB, activo, precio, entradasJSON, platosJSON, notas, createdAt), nil
+}
+
+func getTodayDailyMenu(c *fiber.Ctx) error {
+	menu, err := fetchDailyMenuByFecha(todayFechaLima())
+	if err != nil {
+		if err == sql.ErrNoRows {
+			return c.JSON(nil)
+		}
+		return c.Status(500).JSON(fiber.Map{"error": err.Error()})
+	}
+	return c.JSON(menu)
+}
+
+func getDailyMenuByFecha(c *fiber.Ctx) error {
+	fecha := c.Params("fecha")
+	if fecha == "today" {
+		fecha = todayFechaLima()
+	}
+	menu, err := fetchDailyMenuByFecha(fecha)
+	if err != nil {
 		// Sin menú para la fecha: se responde 200 con null para que el frontend
 		// lo trate como "sin datos" sin registrar un error en consola.
 		if err == sql.ErrNoRows {
@@ -1370,7 +1673,7 @@ func getDailyMenuByFecha(c *fiber.Ctx) error {
 		}
 		return c.Status(500).JSON(fiber.Map{"error": err.Error()})
 	}
-	return c.JSON(dailyMenuMapBool(id, fechaDB, activo, precio, entradasJSON, platosJSON, notas, createdAt))
+	return c.JSON(menu)
 }
 
 func saveDailyMenu(c *fiber.Ctx) error {
@@ -1391,8 +1694,13 @@ func saveDailyMenu(c *fiber.Ctx) error {
 		req.Platos = []DailyPlato{}
 	}
 
-	entradasJSON, _ := json.Marshal(req.Entradas)
-	platosJSON, _ := json.Marshal(req.Platos)
+	var existingEntradasRaw string
+	_ = database.DB.QueryRow("SELECT COALESCE(entradas, '[]') FROM daily_menus WHERE fecha = $1 LIMIT 1", req.Fecha).Scan(&existingEntradasRaw)
+	entradasDetalle := normalizeDailyEntradas(&req, existingEntradasRaw)
+	platosSincronizados := syncDailyMenuToMenuItems(req.Fecha, req.Activo, req.Platos)
+
+	entradasJSON, _ := json.Marshal(entradasDetalle)
+	platosJSON, _ := json.Marshal(platosSincronizados)
 
 	_, err := database.DB.Exec(`
 		INSERT INTO daily_menus (fecha, activo, precio_menu, entradas, platos, notas)
@@ -1408,19 +1716,138 @@ func saveDailyMenu(c *fiber.Ctx) error {
 		return c.Status(500).JSON(fiber.Map{"error": "Error al guardar el menú: " + err.Error()})
 	}
 
-	var id int64
-	var fechaDB, entradasDB, platosDB, notasDB, createdAt string
-	var activoDB bool
-	var precioDB float64
-	err = database.DB.QueryRow(`
-		SELECT id, fecha, activo, precio_menu::float8, COALESCE(entradas, '[]'), COALESCE(platos, '[]'), COALESCE(notas, ''), created_at
-		FROM daily_menus WHERE fecha = $1 LIMIT 1`, req.Fecha).
-		Scan(&id, &fechaDB, &activoDB, &precioDB, &entradasDB, &platosDB, &notasDB, &createdAt)
+	menu, err := fetchDailyMenuByFecha(req.Fecha)
 	if err != nil {
 		return c.Status(500).JSON(fiber.Map{"error": "Menú guardado, pero no se pudo recuperar"})
 	}
+	return c.Status(201).JSON(menu)
+}
 
-	return c.Status(201).JSON(dailyMenuMapBool(id, fechaDB, activoDB, precioDB, entradasDB, platosDB, notasDB, createdAt))
+// updateDailyStock permite al Cocinero o Admin marcar/desmarcar entradas o platos del día en 1 toque.
+func updateDailyStock(c *fiber.Ctx) error {
+	var req DailyStockUpdateRequest
+	if err := c.BodyParser(&req); err != nil {
+		return c.Status(400).JSON(fiber.Map{"error": "Invalid request body"})
+	}
+	fecha := strings.TrimSpace(req.Fecha)
+	if fecha == "" {
+		fecha = todayFechaLima()
+	}
+
+	var id int64
+	var entradasJSON, platosJSON, notas string
+	var activo bool
+	var precio float64
+	err := database.DB.QueryRow(`
+		SELECT id, activo, precio_menu::float8, COALESCE(entradas, '[]'), COALESCE(platos, '[]'), COALESCE(notas, '')
+		FROM daily_menus WHERE fecha = $1 LIMIT 1`, fecha).
+		Scan(&id, &activo, &precio, &entradasJSON, &platosJSON, &notas)
+
+	if err == sql.ErrNoRows {
+		// Si aún no existe fila para hoy, creamos una base usando las entradas de categoría 2 o defaults.
+		defaultEntradas := []DailyEntrada{}
+		entRows, eErr := database.DB.Query("SELECT name, is_available FROM menu_items WHERE category_id = 2 ORDER BY id ASC")
+		if eErr == nil {
+			for entRows.Next() {
+				var n string
+				var avail bool
+				if err := entRows.Scan(&n, &avail); err == nil {
+					defaultEntradas = append(defaultEntradas, DailyEntrada{Nombre: n, Disponible: avail})
+				}
+			}
+			entRows.Close()
+		}
+		if len(defaultEntradas) == 0 {
+			defaultEntradas = []DailyEntrada{
+				{Nombre: "Sopa del Día", Disponible: true},
+				{Nombre: "Papa a la Huancaína", Disponible: true},
+			}
+		}
+
+		defaultPlatos := []DailyPlato{}
+		pRows, pErr := database.DB.Query("SELECT id, name, COALESCE(description, ''), price::float8, is_available, COALESCE(image_url, '') FROM menu_items WHERE category_id = 1 ORDER BY id ASC")
+		if pErr == nil {
+			for pRows.Next() {
+				var pid int64
+				var pname, pdesc, pimg string
+				var pprice float64
+				var pavail bool
+				if err := pRows.Scan(&pid, &pname, &pdesc, &pprice, &pavail, &pimg); err == nil {
+					defaultPlatos = append(defaultPlatos, DailyPlato{
+						ID:          pid,
+						MenuItemID:  pid,
+						Nombre:      pname,
+						Descripcion: pdesc,
+						Precio:      pprice,
+						Categoria:   "Segundo",
+						ImagenURL:   pimg,
+						Disponible:  pavail,
+					})
+				}
+			}
+			pRows.Close()
+		}
+
+		eBytes, _ := json.Marshal(defaultEntradas)
+		pBytes, _ := json.Marshal(defaultPlatos)
+		entradasJSON = string(eBytes)
+		platosJSON = string(pBytes)
+		activo = true
+		precio = 10.0
+		notas = "Incluye entrada a elección"
+
+		errIns := database.DB.QueryRow(`
+			INSERT INTO daily_menus (fecha, activo, precio_menu, entradas, platos, notas)
+			VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`,
+			fecha, activo, precio, entradasJSON, platosJSON, notas).Scan(&id)
+		if errIns != nil {
+			return c.Status(500).JSON(fiber.Map{"error": "No se pudo inicializar el menú de hoy"})
+		}
+	} else if err != nil {
+		return c.Status(500).JSON(fiber.Map{"error": err.Error()})
+	}
+
+	entradas := parseEntradasJSON(entradasJSON)
+	var platos []DailyPlato
+	_ = json.Unmarshal([]byte(platosJSON), &platos)
+
+	if strings.TrimSpace(req.EntradaNombre) != "" {
+		found := false
+		target := strings.TrimSpace(req.EntradaNombre)
+		for i := range entradas {
+			if strings.EqualFold(strings.TrimSpace(entradas[i].Nombre), target) {
+				entradas[i].Disponible = req.Disponible
+				found = true
+			}
+		}
+		if !found {
+			entradas = append(entradas, DailyEntrada{Nombre: target, Disponible: req.Disponible})
+		}
+		_, _ = database.DB.Exec("UPDATE menu_items SET is_available = $1 WHERE category_id = 2 AND lower(name) = lower($2)", req.Disponible, target)
+	}
+
+	if req.PlatoID > 0 {
+		for i := range platos {
+			if platos[i].ID == req.PlatoID || platos[i].MenuItemID == req.PlatoID {
+				platos[i].Disponible = req.Disponible
+				if platos[i].MenuItemID > 0 {
+					_, _ = database.DB.Exec("UPDATE menu_items SET is_available = $1 WHERE id = $2", req.Disponible, platos[i].MenuItemID)
+				}
+			}
+		}
+	}
+
+	newEntBytes, _ := json.Marshal(entradas)
+	newPlatosBytes, _ := json.Marshal(platos)
+	if _, err := database.DB.Exec("UPDATE daily_menus SET entradas = $1, platos = $2 WHERE id = $3", string(newEntBytes), string(newPlatosBytes), id); err != nil {
+		return c.Status(500).JSON(fiber.Map{"error": "Error al actualizar disponibilidad"})
+	}
+
+	menu, err := fetchDailyMenuByFecha(fecha)
+	if err != nil {
+		return c.Status(500).JSON(fiber.Map{"error": err.Error()})
+	}
+	return c.JSON(menu)
 }
 
 func deleteDailyMenu(c *fiber.Ctx) error {
