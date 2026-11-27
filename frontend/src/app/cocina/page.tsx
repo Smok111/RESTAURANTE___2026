@@ -9,6 +9,16 @@ import {
   togglePlatoCarta,
   normalizarEntradas,
 } from "@/lib/menuDiario";
+import {
+  NotificationPermState,
+  getNotificationPermission,
+  playAlertSound,
+  registerAudioUnlockListener,
+  requestNotificationPermission,
+  triggerStaffAlert,
+  unlockAudio,
+  vibrateDevice,
+} from "@/lib/alerts";
 
 import { useEffect, useState, useRef, useMemo } from "react";
 import { motion, AnimatePresence } from "framer-motion";
@@ -20,6 +30,7 @@ import {
   Play,
   Volume2,
   VolumeX,
+  Bell,
   BellRing,
   Users,
   LogOut,
@@ -79,6 +90,17 @@ export default function Cocina() {
   
   const knownOrderIds = useRef<Set<number>>(new Set());
   const isFirstLoad = useRef(true);
+  const soundEnabledRef = useRef(true);
+  const [notifPerm, setNotifPerm] = useState<NotificationPermState>("default");
+
+  useEffect(() => {
+    soundEnabledRef.current = soundEnabled;
+  }, [soundEnabled]);
+
+  useEffect(() => {
+    setNotifPerm(getNotificationPermission());
+    return registerAudioUnlockListener();
+  }, []);
 
   useEffect(() => {
     const stored = localStorage.getItem("user");
@@ -101,44 +123,26 @@ export default function Cocina() {
     }
   }, []);
 
-  // Sintetizador de campana de restaurante con Web Audio API (cero dependencias externas)
   const playBellSound = () => {
-    if (!soundEnabled) return;
-    try {
-      const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
-      if (!AudioCtx) return;
-      const ctx = new AudioCtx();
-      
-      // Primera campana (aguda)
-      const osc1 = ctx.createOscillator();
-      const gain1 = ctx.createGain();
-      osc1.type = "sine";
-      osc1.frequency.setValueAtTime(987.77, ctx.currentTime); // B5
-      gain1.gain.setValueAtTime(0.4, ctx.currentTime);
-      gain1.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.8);
-      osc1.connect(gain1);
-      gain1.connect(ctx.destination);
-      osc1.start();
-      osc1.stop(ctx.currentTime + 0.8);
+    if (!soundEnabledRef.current) return;
+    void playAlertSound("kitchen");
+    vibrateDevice([300, 120, 300, 120, 450]);
+  };
 
-      // Segunda campana (tono armónico brillante)
-      setTimeout(() => {
-        try {
-          const osc2 = ctx.createOscillator();
-          const gain2 = ctx.createGain();
-          osc2.type = "triangle";
-          osc2.frequency.setValueAtTime(1318.51, ctx.currentTime); // E6
-          gain2.gain.setValueAtTime(0.35, ctx.currentTime);
-          gain2.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 1.2);
-          osc2.connect(gain2);
-          gain2.connect(ctx.destination);
-          osc2.start();
-          osc2.stop(ctx.currentTime + 1.2);
-        } catch (_) {}
-      }, 120);
-
-    } catch (err) {
-      console.warn("Audio Context aún no inicializado por el usuario:", err);
+  const handleEnableNotifications = async () => {
+    await unlockAudio();
+    const perm = await requestNotificationPermission();
+    setNotifPerm(perm);
+    if (perm === "granted") {
+      await triggerStaffAlert({
+        soundEnabled: soundEnabledRef.current,
+        variant: "kitchen",
+        vibrationPattern: [220, 80, 220],
+        title: "Alertas de Cocina activadas",
+        body: "Recibirás sonido, vibración y aviso cuando entre una nueva comanda.",
+        tag: "kitchen-test",
+        url: "/cocina",
+      });
     }
   };
 
@@ -151,9 +155,25 @@ export default function Cocina() {
 
         // Detectar si hay órdenes nuevas que no habíamos visto antes
         if (!isFirstLoad.current) {
-          const hasNew = incoming.some(o => !knownOrderIds.current.has(o.id));
-          if (hasNew) {
-            playBellSound();
+          const newOrders = incoming.filter(o => !knownOrderIds.current.has(o.id));
+          if (newOrders.length > 0) {
+            const first = newOrders[0];
+            const resumenItems = first.items
+              .slice(0, 3)
+              .map((it) => `${it.quantity}x ${it.name}`)
+              .join(", ");
+            void triggerStaffAlert({
+              soundEnabled: soundEnabledRef.current,
+              variant: "kitchen",
+              vibrationPattern: [320, 120, 320, 120, 480],
+              title:
+                newOrders.length === 1
+                  ? `Nueva Comanda • Mesa ${first.table_number}`
+                  : `${newOrders.length} Nuevas Comandas en Cocina`,
+              body: resumenItems || `Orden #${first.id.toString().padStart(4, "0")}`,
+              tag: `kitchen-order-${first.id}`,
+              url: "/cocina",
+            });
             setHasNewAlert(true);
             setTimeout(() => setHasNewAlert(false), 4000);
           }
@@ -337,22 +357,50 @@ export default function Cocina() {
               )}
             </button>
 
-            {/* Botón de Sonido */}
+            {/* Botón de Notificaciones del Celular / Navegador */}
+            {notifPerm !== "unsupported" && (
+              <button
+                onClick={handleEnableNotifications}
+                className={`flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold transition-all border cursor-pointer ${
+                  notifPerm === "granted"
+                    ? "bg-emerald-500/15 text-emerald-300 border-emerald-500/30 hover:bg-emerald-500/25"
+                    : notifPerm === "denied"
+                    ? "bg-zinc-800 text-zinc-500 border-white/5"
+                    : "bg-amber-500/20 text-amber-300 border-amber-500/40 hover:bg-amber-500/30 animate-pulse"
+                }`}
+                title={
+                  notifPerm === "granted"
+                    ? "Notificaciones activas (toca para probar)"
+                    : notifPerm === "denied"
+                    ? "Notificaciones bloqueadas en la configuración del navegador"
+                    : "Activar notificaciones y alertas en tu celular"
+                }
+              >
+                <Bell className="w-4 h-4" />
+                <span className="hidden sm:inline">
+                  {notifPerm === "granted" ? "Notif. ON" : notifPerm === "denied" ? "Bloqueadas" : "Activar Notif."}
+                </span>
+              </button>
+            )}
+
+            {/* Botón de Sonido y Vibración */}
             <button
               onClick={() => {
+                void unlockAudio();
                 const next = !soundEnabled;
+                soundEnabledRef.current = next;
                 setSoundEnabled(next);
                 if (next) playBellSound();
               }}
-              className={`flex items-center gap-2 px-3 sm:px-4 py-2 rounded-xl text-xs font-bold transition-all border ${
+              className={`flex items-center gap-2 px-3 sm:px-4 py-2 rounded-xl text-xs font-bold transition-all border cursor-pointer ${
                 soundEnabled
                   ? "bg-primary/20 text-primary border-primary/30 hover:bg-primary/30"
                   : "bg-zinc-800 text-zinc-400 border-white/5 hover:text-white"
               }`}
-              title="Activar/Silenciar campanita de cocina"
+              title="Activar/Silenciar campanita y vibración de cocina"
             >
               {soundEnabled ? <Volume2 className="w-4 h-4" /> : <VolumeX className="w-4 h-4" />}
-              <span className="hidden sm:inline">{soundEnabled ? "Campanita Activa" : "Silenciado"}</span>
+              <span className="hidden sm:inline">{soundEnabled ? "Sonido + Vib." : "Silenciado"}</span>
             </button>
 
             {user && (

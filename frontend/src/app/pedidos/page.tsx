@@ -8,6 +8,16 @@ import {
   normalizarEntradas,
   combinarMenuHoyConCarta,
 } from "@/lib/menuDiario";
+import {
+  NotificationPermState,
+  getNotificationPermission,
+  playAlertSound,
+  registerAudioUnlockListener,
+  requestNotificationPermission,
+  triggerStaffAlert,
+  unlockAudio,
+  vibrateDevice,
+} from "@/lib/alerts";
 
 import { motion, AnimatePresence, useReducedMotion } from "framer-motion";
 import { 
@@ -25,7 +35,10 @@ import {
   Users, 
   ChevronRight,
   Sparkles,
+  Bell,
   BellRing,
+  Volume2,
+  VolumeX,
   LogOut,
   Soup,
   Check,
@@ -66,38 +79,9 @@ type TableStatus = {
   created_at?: string;
 };
 
-// Sonido de campana usando Web Audio API (sin archivos externos)
 function playDing() {
-  try {
-    const ctx = new (window.AudioContext || (window as any).webkitAudioContext)();
-    // Campana: oscilador sinusoidal con decay rápido
-    const oscillator = ctx.createOscillator();
-    const gainNode = ctx.createGain();
-    oscillator.connect(gainNode);
-    gainNode.connect(ctx.destination);
-    oscillator.type = "sine";
-    oscillator.frequency.setValueAtTime(880, ctx.currentTime);        // La5 - tono agudo de campana
-    oscillator.frequency.exponentialRampToValueAtTime(660, ctx.currentTime + 0.3); // decae a Mi5
-    gainNode.gain.setValueAtTime(0.7, ctx.currentTime);
-    gainNode.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.8);
-    oscillator.start(ctx.currentTime);
-    oscillator.stop(ctx.currentTime + 0.8);
-    // Segundo "ding" más suave después de 0.2s
-    const osc2 = ctx.createOscillator();
-    const gain2 = ctx.createGain();
-    osc2.connect(gain2);
-    gain2.connect(ctx.destination);
-    osc2.type = "sine";
-    osc2.frequency.setValueAtTime(1108, ctx.currentTime + 0.2);
-    osc2.frequency.exponentialRampToValueAtTime(880, ctx.currentTime + 0.6);
-    gain2.gain.setValueAtTime(0, ctx.currentTime + 0.2);
-    gain2.gain.setValueAtTime(0.4, ctx.currentTime + 0.21);
-    gain2.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.9);
-    osc2.start(ctx.currentTime + 0.2);
-    osc2.stop(ctx.currentTime + 0.9);
-  } catch (e) {
-    console.warn("Audio no disponible:", e);
-  }
+  void playAlertSound("waiter");
+  vibrateDevice([250, 100, 250, 100, 400]);
 }
 
 function PedidosContent() {
@@ -119,6 +103,15 @@ function PedidosContent() {
 
   const [user, setUser] = useState<any>(null);
   const [readyOrders, setReadyOrders] = useState<any[]>([]);
+  // Alertas de sonido, vibración y notificaciones del mesero
+  const [soundEnabled, setSoundEnabled] = useState(true);
+  const soundEnabledRef = useRef(true);
+  const [notifPerm, setNotifPerm] = useState<NotificationPermState>("default");
+  const [readyAlertBanner, setReadyAlertBanner] = useState<string | null>(null);
+  const knownReadyIdsRef = useRef<Set<number>>(new Set());
+  const prevAvailableIdsRef = useRef<Set<number>>(new Set());
+  const prevAvailableEntradasRef = useRef<Set<string>>(new Set());
+  const isFirstPollRef = useRef(true);
   // Toast de confirmación al marcar como servido
   const [servidoToast, setServidoToast] = useState<{ mesa: number; id: number } | null>(null);
 
@@ -185,6 +178,32 @@ function PedidosContent() {
     }
   }, [searchParams]);
 
+  useEffect(() => {
+    soundEnabledRef.current = soundEnabled;
+  }, [soundEnabled]);
+
+  useEffect(() => {
+    setNotifPerm(getNotificationPermission());
+    return registerAudioUnlockListener();
+  }, []);
+
+  const handleEnableWaiterNotifications = async () => {
+    await unlockAudio();
+    const perm = await requestNotificationPermission();
+    setNotifPerm(perm);
+    if (perm === "granted") {
+      await triggerStaffAlert({
+        soundEnabled: soundEnabledRef.current,
+        variant: "waiter",
+        vibrationPattern: [220, 80, 220],
+        title: "Alertas de Mesero activadas",
+        body: "Tu celular sonará y vibrará cuando cocina tenga un plato listo.",
+        tag: "waiter-test",
+        url: "/pedidos",
+      });
+    }
+  };
+
   const loadData = async () => {
     try {
       const [resMenu, resTables, resOrders, resCats, dmHoy] = await Promise.all([
@@ -195,11 +214,18 @@ function PedidosContent() {
         obtenerMenuHoy().catch(() => null),
       ]);
 
-      if (resMenu.ok) setMenuItems((await resMenu.json()) || []);
+      let freshMenu: MenuItem[] = [];
+      if (resMenu.ok) {
+        freshMenu = (await resMenu.json()) || [];
+        setMenuItems(freshMenu);
+      }
       if (resTables.ok) setTables((await resTables.json()) || []);
+
+      let freshReady: any[] = [];
       if (resOrders.ok) {
         const allOrders: any[] = (await resOrders.json()) || [];
-        setReadyOrders(allOrders.filter(o => o.status === "Completado"));
+        freshReady = allOrders.filter(o => o.status === "Completado");
+        setReadyOrders(freshReady);
       }
       if (resCats.ok) {
         const cats = await resCats.json();
@@ -208,6 +234,67 @@ function PedidosContent() {
         }
       }
       setTodayDailyMenu(dmHoy);
+
+      // Detección de alertas en vivo (pedidos listos en cocina y platos/entradas agotados)
+      const readyIdSet = new Set<number>(freshReady.map((o) => Number(o.id)));
+      const availDishSet = new Set<number>(freshMenu.filter((m) => m.is_available).map((m) => m.id));
+      const freshEntradas = normalizarEntradas(dmHoy);
+      const availEntradaSet = new Set<string>(
+        freshEntradas.filter((e) => e.disponible).map((e) => e.nombre)
+      );
+
+      if (!isFirstPollRef.current) {
+        const nuevosListos = freshReady.filter((o) => !knownReadyIdsRef.current.has(Number(o.id)));
+        if (nuevosListos.length > 0) {
+          const primero = nuevosListos[0];
+          const msg =
+            nuevosListos.length === 1
+              ? `¡Mesa ${primero.table_number} lista para servir! (Orden #${String(primero.id).padStart(4, "0")})`
+              : `¡${nuevosListos.length} pedidos listos en cocina para servir!`;
+          setReadyAlertBanner(msg);
+          setTimeout(() => setReadyAlertBanner((prev) => (prev === msg ? null : prev)), 5000);
+          void triggerStaffAlert({
+            soundEnabled: soundEnabledRef.current,
+            variant: "waiter",
+            vibrationPattern: [280, 100, 280, 100, 420],
+            title: "¡Pedido listo en Cocina!",
+            body: msg,
+            tag: `waiter-ready-${primero.id}`,
+            url: "/pedidos",
+          });
+        } else {
+          // Si cocina agotó alguna entrada o plato en el turno, avisar suavemente
+          const recienAgotados: string[] = [];
+          prevAvailableEntradasRef.current.forEach((nom) => {
+            if (freshEntradas.some((e) => e.nombre === nom && !e.disponible)) {
+              recienAgotados.push(nom);
+            }
+          });
+          prevAvailableIdsRef.current.forEach((id) => {
+            const dish = freshMenu.find((m) => m.id === id);
+            if (dish && !dish.is_available && dish.category_id !== 1) {
+              recienAgotados.push(dish.name);
+            }
+          });
+          if (recienAgotados.length > 0) {
+            void triggerStaffAlert({
+              soundEnabled: soundEnabledRef.current,
+              variant: "warning",
+              vibrationPattern: [160, 80, 160],
+              title: "Aviso de Cocina: Agotado",
+              body: `Se agotó: ${recienAgotados.join(", ")}`,
+              tag: "waiter-stock-alert",
+              url: "/pedidos",
+            });
+          }
+        }
+      } else {
+        isFirstPollRef.current = false;
+      }
+
+      knownReadyIdsRef.current = readyIdSet;
+      prevAvailableIdsRef.current = availDishSet;
+      prevAvailableEntradasRef.current = availEntradaSet;
     } catch (err) {
       console.error("Error al cargar datos:", err);
     } finally {
@@ -369,6 +456,22 @@ function PedidosContent() {
   return (
     <div className="min-h-screen bg-zinc-950 text-foreground pb-24 overflow-x-hidden">
 
+      {/* ===== BANNER FLOTANTE DE NUEVO PEDIDO LISTO EN COCINA ===== */}
+      <AnimatePresence>
+        {readyAlertBanner && (
+          <motion.div
+            key="ready-alert-banner"
+            initial={{ opacity: 0, y: -40, scale: 0.94 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: -20, scale: 0.95 }}
+            className="fixed top-20 left-1/2 -translate-x-1/2 z-[9998] w-[calc(100vw-2rem)] max-w-lg bg-gradient-to-r from-emerald-500 to-teal-400 text-zinc-950 font-black text-center text-xs sm:text-sm px-5 py-3 rounded-full shadow-[0_0_30px_rgba(16,185,129,0.5)] flex items-center justify-center gap-2.5 border border-white/30"
+          >
+            <BellRing className="w-5 h-5 animate-bounce shrink-0" />
+            <span>{readyAlertBanner}</span>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
       {/* ===== TOAST FLOTANTE DE CONFIRMACIÓN ===== */}
       <AnimatePresence>
         {servidoToast && (
@@ -458,7 +561,53 @@ function PedidosContent() {
             </motion.button>
           </div>
 
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2 sm:gap-3 flex-wrap justify-end">
+            {notifPerm !== "unsupported" && (
+              <button
+                type="button"
+                onClick={handleEnableWaiterNotifications}
+                className={`flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold transition-all border cursor-pointer ${
+                  notifPerm === "granted"
+                    ? "bg-emerald-500/15 text-emerald-300 border-emerald-500/30 hover:bg-emerald-500/25"
+                    : notifPerm === "denied"
+                    ? "bg-zinc-800 text-zinc-500 border-white/5"
+                    : "bg-amber-500/20 text-amber-300 border-amber-500/40 hover:bg-amber-500/30 animate-pulse"
+                }`}
+                title={
+                  notifPerm === "granted"
+                    ? "Notificaciones activas (toca para probar sonido y vibración)"
+                    : notifPerm === "denied"
+                    ? "Notificaciones bloqueadas en la configuración del navegador"
+                    : "Activar notificaciones y vibración en tu celular"
+                }
+              >
+                <Bell className="w-4 h-4" />
+                <span className="hidden sm:inline">
+                  {notifPerm === "granted" ? "Notif. ON" : notifPerm === "denied" ? "Bloqueadas" : "Activar Notif."}
+                </span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => {
+                void unlockAudio();
+                const next = !soundEnabled;
+                soundEnabledRef.current = next;
+                setSoundEnabled(next);
+                if (next) playDing();
+              }}
+              className={`flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold transition-all border cursor-pointer ${
+                soundEnabled
+                  ? "bg-primary/20 text-primary border-primary/30 hover:bg-primary/30"
+                  : "bg-zinc-800 text-zinc-400 border-white/5 hover:text-white"
+              }`}
+              title="Activar/Silenciar sonido y vibración de pedidos listos"
+            >
+              {soundEnabled ? <Volume2 className="w-4 h-4" /> : <VolumeX className="w-4 h-4" />}
+              <span className="hidden md:inline">{soundEnabled ? "Sonido + Vib." : "Silenciado"}</span>
+            </button>
+
             {user && (
               <div className="flex items-center gap-2 px-3.5 py-2 bg-zinc-800/80 rounded-xl border border-white/5 text-xs">
                 <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />

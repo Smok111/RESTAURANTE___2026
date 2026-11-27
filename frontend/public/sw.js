@@ -2,10 +2,31 @@
 // Estrategia conservadora: nunca cachea la API para mantener los datos
 // siempre frescos; solo guarda imágenes/íconos y fuentes en caché.
 
-const STATIC_CACHE = "sc-static-v1";
+const STATIC_CACHE = "sc-static-v2";
 
 self.addEventListener("install", () => {
   self.skipWaiting();
+});
+
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  const targetUrl = (event.notification.data && event.notification.data.url) || "/";
+  event.waitUntil(
+    self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((clients) => {
+      for (const client of clients) {
+        if ("focus" in client) {
+          client.focus();
+          if ("navigate" in client && !client.url.endsWith(targetUrl)) {
+            return client.navigate(targetUrl);
+          }
+          return client;
+        }
+      }
+      if (self.clients.openWindow) {
+        return self.clients.openWindow(targetUrl);
+      }
+    })
+  );
 });
 
 self.addEventListener("activate", (event) => {
