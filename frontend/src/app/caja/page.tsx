@@ -44,6 +44,8 @@ type Order = {
   total_amount: number;
   created_at: string;
   items?: OrderItem[];
+  order_ids?: number[];
+  orders_count?: number;
 };
 
 type Payment = {
@@ -312,10 +314,31 @@ export default function CajaPage() {
     setErrorDoc(null);
 
     try {
-      const res = await apiFetch(`/orders/${order.id}`);
-      if (res.ok) {
-        const fullOrder = await res.json();
-        setSelectedOrder(fullOrder);
+      if (order.table_number > 0 && (order.orders_count || 1) > 1) {
+        const res = await apiFetch(`/tables/${order.table_number}/orders`);
+        if (res.ok) {
+          const tableData = await res.json();
+          setSelectedOrder({
+            ...order,
+            total_amount: tableData.total_amount ?? order.total_amount,
+            order_ids: tableData.order_ids ?? order.order_ids,
+            orders_count: tableData.orders_count ?? order.orders_count,
+            items: tableData.items || [],
+          });
+          const totalMesa = Number(tableData.total_amount ?? order.total_amount);
+          setCashGiven(totalMesa.toString());
+          setPagos([{ method: "Efectivo", amount: totalMesa.toString() }]);
+        }
+      } else {
+        const res = await apiFetch(`/orders/${order.id}`);
+        if (res.ok) {
+          const fullOrder = await res.json();
+          setSelectedOrder({
+            ...fullOrder,
+            order_ids: order.order_ids || [order.id],
+            orders_count: order.orders_count || 1,
+          });
+        }
       }
     } catch (err) {
       console.error(err);
@@ -411,6 +434,10 @@ export default function CajaPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           order_id: Number(selectedOrder.id),
+          order_ids:
+            selectedOrder.order_ids && selectedOrder.order_ids.length > 0
+              ? selectedOrder.order_ids
+              : [Number(selectedOrder.id)],
           cashier_id: cashierId,
           payment_method: metodosResumen,
           amount: totalPagado,
@@ -523,10 +550,50 @@ export default function CajaPage() {
     }
   };
 
-  // Filtrar órdenes por cobrar
-  const pendingOrders = orders.filter(o => o.status === "Completado" || o.status === "Preparando" || o.status === "Pendiente");
-  const readyToPayOrders = orders.filter(o => o.status === "Completado");
-  const inProgressOrders = pendingOrders.filter(o => o.status !== "Completado");
+  // Filtrar órdenes por cobrar (incluye "Servido" y agrupa órdenes abiertas de la misma mesa física)
+  const rawPending = orders.filter(
+    (o) =>
+      o.status === "Completado" ||
+      o.status === "Servido" ||
+      o.status === "Preparando" ||
+      o.status === "Pendiente"
+  );
+
+  const groupedPending: Order[] = (() => {
+    const byTable = new Map<number, Order>();
+    const result: Order[] = [];
+
+    for (const o of rawPending) {
+      if (o.table_number <= 0) {
+        // Para Llevar: cada pedido se cobra por separado
+        result.push({ ...o, order_ids: [o.id], orders_count: 1 });
+        continue;
+      }
+      const existing = byTable.get(o.table_number);
+      if (!existing) {
+        const grouped: Order = { ...o, order_ids: [o.id], orders_count: 1 };
+        byTable.set(o.table_number, grouped);
+        result.push(grouped);
+      } else {
+        existing.total_amount += o.total_amount;
+        existing.order_ids = [...(existing.order_ids || [existing.id]), o.id];
+        existing.orders_count = (existing.orders_count || 1) + 1;
+        // Si cualquiera sigue en cocina, la mesa aún está en preparación
+        if (o.status === "Pendiente" || o.status === "Preparando") {
+          existing.status = o.status;
+        }
+      }
+    }
+    return result;
+  })();
+
+  const pendingOrders = groupedPending;
+  const readyToPayOrders = groupedPending.filter(
+    (o) => o.status === "Completado" || o.status === "Servido"
+  );
+  const inProgressOrders = groupedPending.filter(
+    (o) => o.status !== "Completado" && o.status !== "Servido"
+  );
   const totalRecaudadoHoy = payments.reduce((acc, p) => acc + p.amount, 0);
 
   const efectivoTotal = payments.filter(p => p.payment_method === "Efectivo").reduce((a, b) => a + b.amount, 0);
@@ -535,7 +602,7 @@ export default function CajaPage() {
 
   const renderOrderCard = (order: Order, isReady: boolean) => (
     <motion.div
-      key={order.id}
+      key={order.table_number > 0 ? `mesa-${order.table_number}` : `llevar-${order.id}`}
       initial={{ opacity: 0, scale: 0.95 }}
       animate={{ opacity: 1, scale: 1 }}
       className={`bg-zinc-900/60 rounded-3xl border p-6 flex flex-col justify-between transition-all ${
@@ -547,7 +614,11 @@ export default function CajaPage() {
       <div>
         <div className="flex justify-between items-start mb-4">
           <div>
-            <span className="text-xs font-bold text-zinc-500 uppercase tracking-widest">ORDEN #{order.id}</span>
+            <span className="text-xs font-bold text-zinc-500 uppercase tracking-widest">
+              {(order.orders_count || 1) > 1
+                ? `${order.orders_count} COMANDAS (${(order.order_ids || []).map((id) => `#${id}`).join(", ")})`
+                : `ORDEN #${order.id}`}
+            </span>
             <h2 className="text-2xl font-black text-white mt-0.5">
               {etiquetaMesa(order.table_number, order.customer_name)}
             </h2>
@@ -557,7 +628,7 @@ export default function CajaPage() {
               ? "bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 animate-pulse"
               : "bg-amber-500/10 text-amber-400 border border-amber-500/20"
           }`}>
-            {isReady ? "Cuenta Lista" : order.status}
+            {isReady ? (order.status === "Servido" ? "Servida • Cobrar" : "Cuenta Lista") : order.status}
           </span>
         </div>
 

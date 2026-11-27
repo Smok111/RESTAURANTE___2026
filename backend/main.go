@@ -170,6 +170,7 @@ func main() {
 
 	// Mesas
 	priv.Get("/tables/status", adminMeseroCajero, getTablesStatus)
+	priv.Get("/tables/:table/orders", adminMeseroCajero, getTableOrders)
 
 	// Caja y Pagos — Administrador / Cajero
 	priv.Post("/payments", adminOCaja, createPayment)
@@ -661,6 +662,7 @@ type PaymentSplitRequest struct {
 
 type PaymentRequest struct {
 	OrderID       interface{}           `json:"order_id"`
+	OrderIDs      []int                 `json:"order_ids"`
 	CashierID     interface{}           `json:"cashier_id"`
 	PaymentMethod string                `json:"payment_method" validate:"omitempty,min=2,max=50"`
 	Amount        interface{}           `json:"amount"`
@@ -864,22 +866,25 @@ func getOrderById(c *fiber.Ctx) error {
 }
 
 func getTablesStatus(c *fiber.Ctx) error {
-	tables := make([]fiber.Map, 12)
-	for i := 1; i <= 12; i++ {
-		tables[i-1] = fiber.Map{
-			"table_number": i,
-			"status":       "Libre",
-			"order_id":     nil,
-			"total_amount": 0.0,
-			"created_at":   "",
-		}
+	type tableAcc struct {
+		status       string
+		orderStatus  string
+		orderID      int
+		orderIDs     []int
+		totalAmount  float64
+		createdAt    string
+	}
+	accs := make([]tableAcc, 12)
+	for i := 0; i < 12; i++ {
+		accs[i].status = "Libre"
+		accs[i].orderIDs = []int{}
 	}
 
 	rows, err := database.DB.Query(`
 		SELECT id, table_number, status, total_amount::float8, created_at 
 		FROM orders 
-		WHERE status IN ('Pendiente', 'Preparando', 'Completado')
-		ORDER BY id DESC`)
+		WHERE status IN ('Pendiente', 'Preparando', 'Completado', 'Servido')
+		ORDER BY id ASC`)
 	if err == nil {
 		defer rows.Close()
 		for rows.Next() {
@@ -889,27 +894,128 @@ func getTablesStatus(c *fiber.Ctx) error {
 			if err := rows.Scan(&id, &tableNumber, &status, &totalAmount, &createdAt); err == nil {
 				if tableNumber >= 1 && tableNumber <= 12 {
 					idx := tableNumber - 1
-					currentStatus := tables[idx]["status"].(string)
-					if currentStatus == "Libre" {
-						mappedStatus := "Ocupada"
-						if status == "Completado" {
-							mappedStatus = "Por Cobrar"
-						}
-						tables[idx] = fiber.Map{
-							"table_number": tableNumber,
-							"status":       mappedStatus,
-							"order_status": status,
-							"order_id":     id,
-							"total_amount": totalAmount,
-							"created_at":   createdAt,
-						}
+					acc := &accs[idx]
+					acc.orderIDs = append(acc.orderIDs, id)
+					acc.orderID = id
+					acc.orderStatus = status
+					acc.totalAmount += totalAmount
+					if acc.createdAt == "" {
+						acc.createdAt = createdAt
+					}
+					// Si cualquier comanda sigue en cocina (Pendiente/Preparando), la mesa está Ocupada.
+					if status == "Pendiente" || status == "Preparando" {
+						acc.status = "Ocupada"
+					} else if acc.status != "Ocupada" {
+						acc.status = "Por Cobrar"
 					}
 				}
 			}
 		}
 	}
 
+	tables := make([]fiber.Map, 12)
+	for i := 0; i < 12; i++ {
+		acc := accs[i]
+		var orderID interface{}
+		if acc.orderID > 0 {
+			orderID = acc.orderID
+		}
+		tables[i] = fiber.Map{
+			"table_number": i + 1,
+			"status":       acc.status,
+			"order_status": acc.orderStatus,
+			"order_id":     orderID,
+			"order_ids":    acc.orderIDs,
+			"orders_count": len(acc.orderIDs),
+			"total_amount": acc.totalAmount,
+			"created_at":   acc.createdAt,
+		}
+	}
+
 	return c.JSON(tables)
+}
+
+func getTableOrders(c *fiber.Ctx) error {
+	tableNum, err := strconv.Atoi(c.Params("table"))
+	if err != nil || tableNum <= 0 {
+		return c.Status(400).JSON(fiber.Map{"error": "Número de mesa inválido"})
+	}
+
+	rows, err := database.DB.Query(`
+		SELECT id, status, total_amount::float8, created_at
+		FROM orders
+		WHERE table_number = $1 AND status IN ('Pendiente', 'Preparando', 'Completado', 'Servido')
+		ORDER BY id ASC`, tableNum)
+	if err != nil {
+		return c.Status(500).JSON(fiber.Map{"error": err.Error()})
+	}
+	defer rows.Close()
+
+	orders := []fiber.Map{}
+	orderIDs := []int{}
+	allItems := []fiber.Map{}
+	totalAmount := 0.0
+
+	for rows.Next() {
+		var oid int
+		var status, createdAt string
+		var amount float64
+		if err := rows.Scan(&oid, &status, &amount, &createdAt); err != nil {
+			continue
+		}
+		orderIDs = append(orderIDs, oid)
+		totalAmount += amount
+
+		itemRows, errItems := database.DB.Query(`
+			SELECT oi.quantity, oi.unit_price::float8, oi.subtotal::float8, oi.notes, mi.name
+			FROM order_items oi
+			JOIN menu_items mi ON oi.menu_item_id = mi.id
+			WHERE oi.order_id = $1`, oid)
+		orderItems := []fiber.Map{}
+		if errItems == nil {
+			for itemRows.Next() {
+				var qty int
+				var unitPrice, subtotal float64
+				var notesPtr *string
+				var name string
+				if err := itemRows.Scan(&qty, &unitPrice, &subtotal, &notesPtr, &name); err == nil {
+					noteStr := ""
+					if notesPtr != nil {
+						noteStr = *notesPtr
+					}
+					itemMap := fiber.Map{
+						"order_id":     oid,
+						"order_status": status,
+						"quantity":     qty,
+						"unit_price":   unitPrice,
+						"subtotal":     subtotal,
+						"notes":        noteStr,
+						"name":         name,
+					}
+					orderItems = append(orderItems, itemMap)
+					allItems = append(allItems, itemMap)
+				}
+			}
+			itemRows.Close()
+		}
+
+		orders = append(orders, fiber.Map{
+			"id":           oid,
+			"status":       status,
+			"total_amount": amount,
+			"created_at":   createdAt,
+			"items":        orderItems,
+		})
+	}
+
+	return c.JSON(fiber.Map{
+		"table_number": tableNum,
+		"total_amount": totalAmount,
+		"orders_count": len(orderIDs),
+		"order_ids":    orderIDs,
+		"orders":       orders,
+		"items":        allItems,
+	})
 }
 
 // Handlers de Caja y Pagos
@@ -926,9 +1032,22 @@ func createPayment(c *fiber.Ctx) error {
 	cashierId := toInt(req.CashierID)
 	amount := toFloat(req.Amount)
 
-	if orderId == 0 {
+	targetSet := make(map[int]bool)
+	targetIDs := []int{}
+	for _, oid := range req.OrderIDs {
+		if oid > 0 && !targetSet[oid] {
+			targetSet[oid] = true
+			targetIDs = append(targetIDs, oid)
+		}
+	}
+	if len(targetIDs) == 0 && orderId > 0 {
+		targetIDs = append(targetIDs, orderId)
+	}
+	if len(targetIDs) == 0 {
 		return c.Status(400).JSON(fiber.Map{"error": "ID de orden inválido o requerido"})
 	}
+	primaryOrderID := targetIDs[0]
+
 	if cashierId == 0 {
 		cashierId = 1
 	}
@@ -954,10 +1073,19 @@ func createPayment(c *fiber.Ctx) error {
 		return c.Status(500).JSON(fiber.Map{"error": err.Error()})
 	}
 
-	var orderTotal float64
-	if err := tx.QueryRow("SELECT total_amount::float8 FROM orders WHERE id = $1", orderId).Scan(&orderTotal); err != nil {
-		tx.Rollback()
-		return c.Status(404).JSON(fiber.Map{"error": "Orden no encontrada"})
+	orderTotal := 0.0
+	for _, oid := range targetIDs {
+		var partTotal float64
+		var st string
+		if err := tx.QueryRow("SELECT total_amount::float8, status FROM orders WHERE id = $1", oid).Scan(&partTotal, &st); err != nil {
+			tx.Rollback()
+			return c.Status(404).JSON(fiber.Map{"error": fmt.Sprintf("Orden #%d no encontrada", oid)})
+		}
+		if st == "Pagado" || st == "Cancelado" {
+			tx.Rollback()
+			return c.Status(400).JSON(fiber.Map{"error": fmt.Sprintf("La orden #%d ya fue %s", oid, strings.ToLower(st))})
+		}
+		orderTotal += partTotal
 	}
 
 	totalPaid := 0.0
@@ -978,7 +1106,7 @@ func createPayment(c *fiber.Ctx) error {
 	for i, s := range splits {
 		var pid int64
 		err = tx.QueryRow("INSERT INTO payments (order_id, cashier_id, payment_method, amount, status) VALUES ($1, $2, $3, $4, 'Completado') RETURNING id",
-			orderId, cashierId, s.Method, toFloat(s.Amount)).Scan(&pid)
+			primaryOrderID, cashierId, s.Method, toFloat(s.Amount)).Scan(&pid)
 		if err != nil {
 			tx.Rollback()
 			return c.Status(500).JSON(fiber.Map{"error": "Error al registrar pago: " + err.Error()})
@@ -988,10 +1116,12 @@ func createPayment(c *fiber.Ctx) error {
 		}
 	}
 
-	_, err = tx.Exec("UPDATE orders SET status = 'Pagado' WHERE id = $1", orderId)
-	if err != nil {
-		tx.Rollback()
-		return c.Status(500).JSON(fiber.Map{"error": "Error al actualizar estado de orden: " + err.Error()})
+	for _, oid := range targetIDs {
+		_, err = tx.Exec("UPDATE orders SET status = 'Pagado' WHERE id = $1", oid)
+		if err != nil {
+			tx.Rollback()
+			return c.Status(500).JSON(fiber.Map{"error": "Error al actualizar estado de orden: " + err.Error()})
+		}
 	}
 
 	tx.Commit()
@@ -999,6 +1129,7 @@ func createPayment(c *fiber.Ctx) error {
 	return c.Status(201).JSON(fiber.Map{
 		"message":     "Pago registrado con éxito",
 		"payment_id":  paymentId,
+		"order_ids":   targetIDs,
 		"total_paid":  totalPaid,
 		"order_total": orderTotal,
 	})

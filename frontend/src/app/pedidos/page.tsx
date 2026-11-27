@@ -54,7 +54,8 @@ import {
   List,
   Zap,
   SlidersHorizontal,
-  ShoppingBag
+  ShoppingBag,
+  Eye
 } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useState, useRef, useMemo, Suspense } from "react";
@@ -84,8 +85,23 @@ type TableStatus = {
   status: "Libre" | "Ocupada" | "Por Cobrar";
   order_status?: string;
   order_id?: number;
+  order_ids?: number[];
+  orders_count?: number;
   total_amount?: number;
   created_at?: string;
+};
+
+type TableConsumptionData = {
+  table_number: number;
+  total_amount: number;
+  orders_count: number;
+  orders: {
+    id: number;
+    status: string;
+    total_amount: number;
+    created_at: string;
+    items: { name: string; quantity: number; unit_price: number; subtotal: number; notes: string }[];
+  }[];
 };
 
 function playDing() {
@@ -150,6 +166,8 @@ function PedidosContent() {
   const [takeawayCustomer, setTakeawayCustomer] = useState<string>("");
   const comandaRef = useRef<HTMLDivElement | null>(null);
   const isParaLlevar = tableNumber === "0";
+  const [tableConsumption, setTableConsumption] = useState<TableConsumptionData | null>(null);
+  const [loadingConsumption, setLoadingConsumption] = useState(false);
 
   const showServidoToast = (mesa: number, id: number) => {
     setServidoToast({ mesa, id });
@@ -364,7 +382,29 @@ function PedidosContent() {
     [menuItems, todayDailyMenu]
   );
 
+  const openTableConsumption = async (mesaNum: number) => {
+    if (mesaNum <= 0) return;
+    setLoadingConsumption(true);
+    setTableConsumption({
+      table_number: mesaNum,
+      total_amount: 0,
+      orders_count: 0,
+      orders: [],
+    });
+    try {
+      const res = await apiFetch(`/tables/${mesaNum}/orders`, { cache: "no-store" });
+      if (res.ok) {
+        setTableConsumption(await res.json());
+      }
+    } catch (err) {
+      console.error("Error cargando consumo de mesa:", err);
+    } finally {
+      setLoadingConsumption(false);
+    }
+  };
+
   const selectMesaAndGoToMenu = (mesaNum: number) => {
+    setSuccessMsg("");
     setTableNumber(mesaNum.toString());
     setViewMode("carta");
   };
@@ -457,11 +497,22 @@ function PedidosContent() {
 
   const submitOrder = async () => {
     if (cart.length === 0) return;
-    setIsSubmitting(true);
 
     const parsedTable = parseInt(tableNumber, 10);
     const mesaFinal = Number.isNaN(parsedTable) ? 1 : parsedTable;
     const clienteLlevar = mesaFinal === 0 ? takeawayCustomer.trim() : "";
+
+    if (mesaFinal > 0) {
+      const mesaEstado = tables.find((t) => t.table_number === mesaFinal);
+      if (mesaEstado && mesaEstado.status !== "Libre") {
+        const ok = confirm(
+          `La Mesa ${mesaFinal} ya está ${mesaEstado.status} (Consumo actual: S/ ${(mesaEstado.total_amount || 0).toFixed(2)}).\n\n¿Confirmas agregar este pedido adicional a la misma Mesa ${mesaFinal}?`
+        );
+        if (!ok) return;
+      }
+    }
+
+    setIsSubmitting(true);
 
     const payload = {
       table_number: mesaFinal,
@@ -824,11 +875,11 @@ function PedidosContent() {
                     // Sonido + toast de confirmación
                     playDing();
                     showServidoToast(ro.table_number, ro.id);
-                    // IMPORTANTE: "Completado" → backend lo mapea a "Por Cobrar"
+                    // Marca como Servido: desaparece de la alerta de barra pero la mesa sigue Por Cobrar en Caja
                     await apiFetch(`/orders/${ro.id}/status`, {
                       method: "PATCH",
                       headers: { "Content-Type": "application/json" },
-                      body: JSON.stringify({ status: "Completado" })
+                      body: JSON.stringify({ status: "Servido" })
                     });
                     loadData();
                   }}
@@ -911,7 +962,8 @@ function PedidosContent() {
                     key={tbl.table_number} 
                     tbl={tbl} 
                     userRole={user?.role_id}
-                    onSelect={() => selectMesaAndGoToMenu(tbl.table_number)} 
+                    onSelect={() => selectMesaAndGoToMenu(tbl.table_number)}
+                    onViewOrder={() => openTableConsumption(tbl.table_number)}
                   />
                 ))}
               </div>
@@ -935,7 +987,8 @@ function PedidosContent() {
                     key={tbl.table_number} 
                     tbl={tbl} 
                     userRole={user?.role_id}
-                    onSelect={() => selectMesaAndGoToMenu(tbl.table_number)} 
+                    onSelect={() => selectMesaAndGoToMenu(tbl.table_number)}
+                    onViewOrder={() => openTableConsumption(tbl.table_number)}
                   />
                 ))}
               </div>
@@ -994,11 +1047,22 @@ function PedidosContent() {
                       />
                     </div>
                   ) : (
-                    <p className="text-xs text-zinc-400 mt-1">
-                      {currentTableInfo?.status === "Ocupada" 
-                        ? `Esta mesa tiene una orden activa (#${currentTableInfo.order_id}). Puedes agregarle más platos.` 
-                        : "Mesa lista para registrar una nueva orden de comida."}
-                    </p>
+                    <div className="flex flex-wrap items-center gap-2 mt-1">
+                      <p className="text-xs text-zinc-400">
+                        {currentTableInfo && currentTableInfo.status !== "Libre"
+                          ? `Consumo abierto: S/ ${(currentTableInfo.total_amount || 0).toFixed(2)} (${currentTableInfo.orders_count || 1} ${(currentTableInfo.orders_count || 1) === 1 ? "comanda" : "comandas"}). Lo que envíes se suma a su cuenta.`
+                          : "Mesa lista para registrar una nueva orden de comida."}
+                      </p>
+                      {currentTableInfo && currentTableInfo.status !== "Libre" && (
+                        <button
+                          type="button"
+                          onClick={() => openTableConsumption(parseInt(tableNumber, 10))}
+                          className="px-2.5 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-amber-300 border border-white/10 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <Eye className="w-3.5 h-3.5" /> Ver lo pedido
+                        </button>
+                      )}
+                    </div>
                   )}
                 </div>
               </div>
@@ -1046,8 +1110,11 @@ function PedidosContent() {
                       whileTap={shouldReduceMotion ? undefined : { scale: 0.94 }}
                       animate={shouldReduceMotion ? undefined : { scale: isSel ? 1.05 : 1 }}
                       transition={{ type: "spring", stiffness: 420, damping: 30 }}
-                      onClick={() => setTableNumber(num.toString())}
-                      className={`py-2.5 rounded-xl font-black text-xs transition-all border ${
+                      onClick={() => {
+                        setSuccessMsg("");
+                        setTableNumber(num.toString());
+                      }}
+                      className={`py-2.5 rounded-xl font-black text-xs transition-all border relative flex items-center justify-center gap-1 ${
                         isSel
                           ? "bg-primary text-primary-foreground border-primary shadow-lg shadow-primary/30"
                           : st === "Libre"
@@ -1056,8 +1123,16 @@ function PedidosContent() {
                           ? "bg-amber-500/10 text-amber-300 border-amber-500/30 hover:bg-amber-500/20"
                           : "bg-blue-500/10 text-blue-300 border-blue-500/30 hover:bg-blue-500/20"
                       }`}
+                      title={`Mesa ${num}: ${st}`}
                     >
-                      M{num}
+                      <span>M{num}</span>
+                      {st !== "Libre" && (
+                        <span
+                          className={`w-1.5 h-1.5 rounded-full ${
+                            st === "Ocupada" ? "bg-amber-400" : "bg-blue-400"
+                          }`}
+                        />
+                      )}
                     </motion.button>
                   );
                 })}
@@ -1837,13 +1912,114 @@ function PedidosContent() {
           </div>
         </div>
       )}
+      {/* MODAL VER CONSUMO ACTUAL DE UNA MESA */}
+      <AnimatePresence>
+        {tableConsumption && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md">
+            <motion.div
+              initial={{ opacity: 0, scale: 0.95 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={{ opacity: 0, scale: 0.95 }}
+              className="bg-zinc-900 border border-white/10 rounded-3xl w-full max-w-lg max-h-[85vh] flex flex-col overflow-hidden shadow-2xl"
+            >
+              <div className="p-5 border-b border-white/10 flex items-center justify-between bg-zinc-950/60">
+                <div>
+                  <h3 className="text-lg font-black text-white">
+                    Consumo de Mesa {tableConsumption.table_number}
+                  </h3>
+                  <p className="text-xs text-zinc-400">
+                    {tableConsumption.orders_count}{" "}
+                    {tableConsumption.orders_count === 1 ? "comanda abierta" : "comandas abiertas"} • Total:{" "}
+                    <strong className="text-amber-400">S/ {tableConsumption.total_amount.toFixed(2)}</strong>
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setTableConsumption(null)}
+                  className="p-2 rounded-xl text-zinc-400 hover:text-white hover:bg-white/10"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              <div className="flex-1 overflow-y-auto p-5 space-y-4 custom-scrollbar">
+                {loadingConsumption ? (
+                  <div className="py-10 text-center text-xs text-zinc-400">Cargando consumo...</div>
+                ) : tableConsumption.orders.length === 0 ? (
+                  <div className="py-10 text-center text-xs text-zinc-500">Esta mesa no tiene comandas abiertas.</div>
+                ) : (
+                  tableConsumption.orders.map((ord) => (
+                    <div key={ord.id} className="bg-zinc-950/80 border border-white/10 rounded-2xl p-4 space-y-2.5">
+                      <div className="flex items-center justify-between border-b border-white/5 pb-2">
+                        <span className="text-xs font-black text-white">Orden #{ord.id}</span>
+                        <div className="flex items-center gap-2">
+                          <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                            ord.status === "Servido" || ord.status === "Completado"
+                              ? "bg-blue-500/20 text-blue-300"
+                              : "bg-amber-500/20 text-amber-300"
+                          }`}>
+                            {ord.status}
+                          </span>
+                          <span className="text-xs font-black text-amber-400">S/ {ord.total_amount.toFixed(2)}</span>
+                        </div>
+                      </div>
+                      <div className="space-y-1.5">
+                        {ord.items.map((it, idx) => (
+                          <div key={idx} className="flex justify-between items-start text-xs">
+                            <div className="min-w-0 pr-2">
+                              <span className="font-bold text-zinc-200">{it.quantity}x {it.name}</span>
+                              {it.notes && <div className="text-[10px] text-amber-300/90">↳ {it.notes}</div>}
+                            </div>
+                            <span className="font-bold text-zinc-300 shrink-0">S/ {it.subtotal.toFixed(2)}</span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+
+              <div className="p-4 border-t border-white/10 bg-zinc-950/60 flex gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setTableConsumption(null)}
+                  className="flex-1 py-2.5 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-xs font-bold text-zinc-200 cursor-pointer"
+                >
+                  Cerrar
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const m = tableConsumption.table_number;
+                    setTableConsumption(null);
+                    selectMesaAndGoToMenu(m);
+                  }}
+                  className="flex-1 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-zinc-950 text-xs font-black cursor-pointer"
+                >
+                  + Agregar más platos
+                </button>
+              </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
     </div>
   );
 }
 
 
 // Componente de Tarjeta Grande para cada Mesa en el Plano
-function TableCardBig({ tbl, userRole, onSelect }: { tbl: TableStatus; userRole?: number; onSelect: () => void }) {
+function TableCardBig({
+  tbl,
+  userRole,
+  onSelect,
+  onViewOrder,
+}: {
+  tbl: TableStatus;
+  userRole?: number;
+  onSelect: () => void;
+  onViewOrder: () => void;
+}) {
   const shouldReduceMotion = useReducedMotion();
   const isLibre = tbl.status === "Libre";
   const isOcupada = tbl.status === "Ocupada";
@@ -1886,7 +2062,11 @@ function TableCardBig({ tbl, userRole, onSelect }: { tbl: TableStatus; userRole?
         {!isLibre ? (
           <div className="bg-zinc-950/80 p-3.5 rounded-2xl border border-white/5 mb-4 text-xs">
             <div className="flex justify-between items-center text-zinc-400 mb-1">
-              <span>Orden #{tbl.order_id}</span>
+              <span>
+                {(tbl.orders_count || 1) > 1
+                  ? `${tbl.orders_count} comandas`
+                  : `Orden #${tbl.order_id}`}
+              </span>
               <span className="font-semibold text-zinc-300">{tbl.order_status}</span>
             </div>
             <div className="text-xl font-black text-primary">
@@ -1913,40 +2093,61 @@ function TableCardBig({ tbl, userRole, onSelect }: { tbl: TableStatus; userRole?
             <Plus className="w-4 h-4" /> Tomar Pedido ➔
           </motion.button>
         ) : isPorCobrar ? (
-          <div className="flex gap-2">
-            <motion.button
-              type="button"
-              whileTap={shouldReduceMotion ? undefined : { scale: 0.96 }}
-              onClick={onSelect}
-              className="flex-1 py-3 bg-zinc-800 hover:bg-zinc-700 text-white font-bold rounded-2xl text-xs transition-colors"
-            >
-              Ver Pedido
-            </motion.button>
+          <div className="space-y-2">
+            <div className="flex gap-2">
+              <motion.button
+                type="button"
+                whileTap={shouldReduceMotion ? undefined : { scale: 0.96 }}
+                onClick={onViewOrder}
+                className="flex-1 py-2.5 bg-zinc-800 hover:bg-zinc-700 text-white font-bold rounded-xl text-xs transition-colors flex items-center justify-center gap-1"
+              >
+                <Eye className="w-3.5 h-3.5" /> Ver cuenta
+              </motion.button>
+              <motion.button
+                type="button"
+                whileTap={shouldReduceMotion ? undefined : { scale: 0.96 }}
+                onClick={onSelect}
+                className="flex-1 py-2.5 bg-amber-500/15 hover:bg-amber-500 text-amber-300 hover:text-black font-bold rounded-xl text-xs border border-amber-500/30 transition-colors flex items-center justify-center gap-1"
+              >
+                <Plus className="w-3.5 h-3.5" /> Extra
+              </motion.button>
+            </div>
             {userRole === 1 ? (
               <Link
                 href="/caja"
-                className="flex-1 py-3 bg-blue-500 hover:bg-blue-400 text-black font-extrabold rounded-2xl text-xs transition-all active:scale-95 flex items-center justify-center gap-1 shadow-md shadow-blue-500/20"
+                className="w-full py-2.5 bg-blue-500 hover:bg-blue-400 text-black font-extrabold rounded-xl text-xs transition-all active:scale-95 flex items-center justify-center gap-1 shadow-md shadow-blue-500/20"
               >
-                <Receipt className="w-3.5 h-3.5" /> Cobrar
+                <Receipt className="w-3.5 h-3.5" /> Cobrar en Caja
               </Link>
             ) : (
               <div 
-                className="flex-1 py-3 bg-blue-500/10 text-blue-300 font-bold rounded-2xl text-xs flex items-center justify-center gap-1 border border-blue-500/20"
+                className="w-full py-2 bg-blue-500/10 text-blue-300 font-bold rounded-xl text-[11px] flex items-center justify-center gap-1 border border-blue-500/20"
                 title="Solo el personal de caja tiene permisos para cobrar"
               >
-                <Receipt className="w-3.5 h-3.5" /> En Caja
+                <Receipt className="w-3.5 h-3.5" /> Esperando cobro en Caja
               </div>
             )}
           </div>
         ) : (
-          <motion.button
-            type="button"
-            whileTap={shouldReduceMotion ? undefined : { scale: 0.96 }}
-            onClick={onSelect}
-            className="w-full py-3.5 bg-amber-500/20 hover:bg-amber-500 text-amber-300 hover:text-black font-extrabold rounded-2xl text-xs transition-all flex items-center justify-center gap-2 border border-amber-500/30"
-          >
-            <Plus className="w-4 h-4" /> Agregar más platos
-          </motion.button>
+          <div className="flex gap-2">
+            <motion.button
+              type="button"
+              whileTap={shouldReduceMotion ? undefined : { scale: 0.96 }}
+              onClick={onViewOrder}
+              className="px-3 py-3.5 bg-zinc-800 hover:bg-zinc-700 text-zinc-200 font-bold rounded-2xl text-xs transition-colors flex items-center justify-center"
+              title="Ver lo que ya pidió la mesa"
+            >
+              <Eye className="w-4 h-4" />
+            </motion.button>
+            <motion.button
+              type="button"
+              whileTap={shouldReduceMotion ? undefined : { scale: 0.96 }}
+              onClick={onSelect}
+              className="flex-1 py-3.5 bg-amber-500/20 hover:bg-amber-500 text-amber-300 hover:text-black font-extrabold rounded-2xl text-xs transition-all flex items-center justify-center gap-2 border border-amber-500/30"
+            >
+              <Plus className="w-4 h-4" /> Agregar platos
+            </motion.button>
+          </div>
         )}
       </div>
     </motion.div>
