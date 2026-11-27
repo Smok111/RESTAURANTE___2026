@@ -407,6 +407,7 @@ function PedidosContent() {
 
   const addToCart = (item: MenuItem, notes: string = "", qty: number = 1) => {
     if (!item.is_available) return;
+    setSuccessMsg("");
     const safeQty = Math.max(1, qty);
     const cartKey = `${item.id}-${notes.trim()}`;
     setCart(prev => {
@@ -468,7 +469,11 @@ function PedidosContent() {
       
       if (res.ok) {
         const data = await res.json();
-        setSuccessMsg(`¡Comanda enviada a Cocina (${etiquetaMesa(mesaFinal, clienteLlevar)})! Orden #${data.order_id}`);
+        const msg = `¡Comanda enviada a Cocina (${etiquetaMesa(mesaFinal, clienteLlevar)})! Orden #${data.order_id}`;
+        setSuccessMsg(msg);
+        setTimeout(() => {
+          setSuccessMsg((prev) => (prev === msg ? "" : prev));
+        }, 6000);
         setCart([]);
         if (mesaFinal === 0) setTakeawayCustomer("");
         loadData();
@@ -572,12 +577,12 @@ function PedidosContent() {
 
 
           {/* Selector de Modos: Plano vs Carta + Para Llevar */}
-          <div className="order-last w-full sm:order-none sm:w-auto flex items-center bg-zinc-950 p-1.5 rounded-2xl border border-white/10 gap-1">
+          <div className="order-last w-full sm:order-none sm:w-auto grid grid-cols-3 sm:flex items-center bg-zinc-950 p-1.5 rounded-2xl border border-white/10 gap-1 overflow-hidden">
             <motion.button
               type="button"
               onClick={() => setViewMode("plano")}
               whileTap={shouldReduceMotion ? undefined : { scale: 0.97 }}
-              className={`relative flex-1 sm:flex-none justify-center flex items-center gap-2 px-3 sm:px-4 py-2 rounded-xl text-xs font-bold transition-colors ${
+              className={`relative min-w-0 justify-center flex items-center gap-1.5 px-2 sm:px-3.5 py-2 rounded-xl text-[11px] sm:text-xs font-bold transition-colors cursor-pointer ${
                 viewMode === "plano" ? "text-primary-foreground" : "text-zinc-400 hover:text-white"
               }`}
             >
@@ -588,16 +593,21 @@ function PedidosContent() {
                   className="absolute inset-0 rounded-xl bg-primary shadow-lg shadow-primary/25"
                 />
               )}
-              <span className="relative z-10 flex items-center gap-2">
-                <Grid3X3 className="w-4 h-4" />
-                <span>Plano de Mesas</span>
+              <span className="relative z-10 flex items-center justify-center gap-1.5 min-w-0">
+                <Grid3X3 className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+                <span className="truncate sm:hidden">Mesas</span>
+                <span className="hidden sm:inline whitespace-nowrap">Plano de Mesas</span>
               </span>
             </motion.button>
             <motion.button
               type="button"
-              onClick={() => setViewMode("carta")}
+              onClick={() => {
+                setSuccessMsg("");
+                if (isParaLlevar) setTableNumber("1");
+                setViewMode("carta");
+              }}
               whileTap={shouldReduceMotion ? undefined : { scale: 0.97 }}
-              className={`relative flex-1 sm:flex-none justify-center flex items-center gap-2 px-3 sm:px-4 py-2 rounded-xl text-xs font-bold transition-colors ${
+              className={`relative min-w-0 justify-center flex items-center gap-1.5 px-2 sm:px-3.5 py-2 rounded-xl text-[11px] sm:text-xs font-bold transition-colors cursor-pointer ${
                 viewMode === "carta" && !isParaLlevar ? "text-primary-foreground" : "text-zinc-400 hover:text-white"
               }`}
             >
@@ -608,9 +618,12 @@ function PedidosContent() {
                   className="absolute inset-0 rounded-xl bg-primary shadow-lg shadow-primary/25"
                 />
               )}
-              <span className="relative z-10 flex items-center gap-2">
-                <ShoppingCart className="w-4 h-4" />
-                <span className="whitespace-nowrap">
+              <span className="relative z-10 flex items-center justify-center gap-1.5 min-w-0">
+                <ShoppingCart className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+                <span className="truncate sm:hidden">
+                  {isParaLlevar ? "Mesas" : `Mesa ${tableNumber}`}
+                </span>
+                <span className="hidden sm:inline whitespace-nowrap">
                   {isParaLlevar ? "Carta / Mesas" : `Tomar Pedido (Mesa ${tableNumber})`}
                 </span>
               </span>
@@ -618,11 +631,12 @@ function PedidosContent() {
             <motion.button
               type="button"
               onClick={() => {
+                setSuccessMsg("");
                 setTableNumber("0");
                 setViewMode("carta");
               }}
               whileTap={shouldReduceMotion ? undefined : { scale: 0.97 }}
-              className={`relative flex-1 sm:flex-none justify-center flex items-center gap-1.5 px-3 sm:px-4 py-2 rounded-xl text-xs font-bold transition-colors ${
+              className={`relative min-w-0 justify-center flex items-center gap-1.5 px-2 sm:px-3.5 py-2 rounded-xl text-[11px] sm:text-xs font-bold transition-colors cursor-pointer ${
                 viewMode === "carta" && isParaLlevar
                   ? "text-white"
                   : "text-violet-300 hover:text-white bg-violet-500/10 border border-violet-500/25"
@@ -635,9 +649,10 @@ function PedidosContent() {
                   className="absolute inset-0 rounded-xl bg-violet-600 shadow-lg shadow-violet-500/25"
                 />
               )}
-              <span className="relative z-10 flex items-center gap-1.5">
-                <ShoppingBag className="w-4 h-4" />
-                <span className="whitespace-nowrap">Para Llevar</span>
+              <span className="relative z-10 flex items-center justify-center gap-1.5 min-w-0">
+                <ShoppingBag className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+                <span className="truncate sm:hidden">Llevar</span>
+                <span className="hidden sm:inline whitespace-nowrap">Para Llevar</span>
               </span>
             </motion.button>
           </div>
@@ -1402,22 +1417,35 @@ function PedidosContent() {
                     )}
                   </div>
 
-                  {successMsg ? (
+                  {successMsg && (
                     <motion.div
                       initial={shouldReduceMotion ? false : { opacity: 0, scale: 0.96 }}
                       animate={{ opacity: 1, scale: 1 }}
-                      className="bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 p-5 rounded-2xl text-center mb-6"
+                      className="bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 p-4 rounded-2xl text-center mb-4"
                     >
-                      <p className="font-bold text-sm mb-2">{successMsg}</p>
-                      <button 
-                        onClick={() => { setSuccessMsg(""); setViewMode("plano"); }}
-                        className="mt-2 text-xs font-bold underline hover:text-emerald-300 active:scale-95 transition-transform"
-                      >
-                        Volver al plano de mesas
-                      </button>
+                      <p className="font-bold text-xs sm:text-sm mb-2">{successMsg}</p>
+                      <div className="flex items-center justify-center gap-3">
+                        <button
+                          type="button"
+                          onClick={() => { setSuccessMsg(""); setViewMode("plano"); }}
+                          className="text-xs font-bold underline hover:text-emerald-300 cursor-pointer"
+                        >
+                          Volver al plano
+                        </button>
+                        <span className="text-emerald-500/40">•</span>
+                        <button
+                          type="button"
+                          onClick={() => setSuccessMsg("")}
+                          className="text-xs font-bold text-zinc-300 hover:text-white cursor-pointer"
+                        >
+                          Cerrar aviso
+                        </button>
+                      </div>
                     </motion.div>
-                  ) : cart.length === 0 ? (
-                    <div className="text-center py-12 text-muted-foreground text-sm">
+                  )}
+
+                  {cart.length === 0 ? (
+                    <div className="text-center py-10 text-muted-foreground text-sm">
                       La comanda está vacía.<br/>Agrega platos de la carta para {etiquetaMesa(parseInt(tableNumber, 10) || 0, takeawayCustomer)}.
                     </div>
                   ) : (
