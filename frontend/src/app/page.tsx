@@ -7,6 +7,7 @@ import {
   obtenerMenuHoy,
   normalizarEntradas,
   combinarMenuHoyConCarta,
+  coincideBusqueda,
 } from "@/lib/menuDiario";
 
 import { motion, AnimatePresence } from "framer-motion";
@@ -29,7 +30,8 @@ import {
   Lock,
   LogOut,
   Menu,
-  X
+  X,
+  Search
 } from "lucide-react";
 import Link from "next/link";
 import Image from "next/image";
@@ -78,6 +80,7 @@ export default function Home() {
   const [menuItems, setMenuItems] = useState<MenuItem[]>([]);
   const [categories, setCategories] = useState<Category[]>(DEFAULT_CATEGORIES);
   const [selectedCat, setSelectedCat] = useState<number | "all">("all");
+  const [searchQuery, setSearchQuery] = useState("");
   const [loading, setLoading] = useState(true);
 
   // Selector interactivo para armar tu Menú del Día
@@ -250,9 +253,13 @@ export default function Home() {
 
   const effectiveMenuItems = combinarMenuHoyConCarta(menuItems, todayDailyMenu);
 
-  const filteredMenu = selectedCat === "all" 
-    ? effectiveMenuItems 
-    : effectiveMenuItems.filter(i => i.category_id === selectedCat);
+  const filteredMenu = effectiveMenuItems.filter((i) => {
+    if (searchQuery.trim()) {
+      const catName = categories.find((c) => c.id === i.category_id)?.name || "";
+      return coincideBusqueda(`${i.name} ${i.description || ""} ${catName}`, searchQuery);
+    }
+    return selectedCat === "all" || i.category_id === selectedCat;
+  });
 
   const timeSlots = [
     { label: "12:30 PM", value: "12:30" },
@@ -696,23 +703,47 @@ export default function Home() {
       {/* SECCIÓN CARTA & MENÚ COMPLETA (Para los clientes) */}
       <section className="py-24 bg-zinc-950 border-t border-white/5 relative z-10" id="menu">
         <div className="max-w-7xl mx-auto px-4 sm:px-6">
-          <div className="flex flex-col md:flex-row justify-between items-start md:items-end mb-12 gap-6">
-            <div>
-              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-amber-500/10 border border-amber-500/20 text-amber-400 text-xs font-bold uppercase tracking-wider mb-3">
-                <Sparkles className="w-3.5 h-3.5" /> Nuestra Carta Completa
+          <div className="flex flex-col gap-6 mb-10">
+            <div className="flex flex-col md:flex-row justify-between items-start md:items-end gap-4">
+              <div>
+                <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-amber-500/10 border border-amber-500/20 text-amber-400 text-xs font-bold uppercase tracking-wider mb-3">
+                  <Sparkles className="w-3.5 h-3.5" /> Nuestra Carta Completa
+                </div>
+                <h2 className="text-3xl md:text-5xl font-black text-white">Menú &amp; Platos a la Carta</h2>
+                <p className="text-zinc-400 text-sm mt-2">
+                  Deliciosas preparaciones al momento con ingredientes seleccionados de primera calidad y auténtico sabor chugurano.
+                </p>
               </div>
-              <h2 className="text-3xl md:text-5xl font-black text-white">Menú &amp; Platos a la Carta</h2>
-              <p className="text-zinc-400 text-sm mt-2">
-                Deliciosas preparaciones al momento con ingredientes seleccionados de primera calidad y auténtico sabor chugurano.
-              </p>
+
+              {/* Buscador de Platos */}
+              <div className="relative w-full md:w-80 shrink-0">
+                <Search className="w-4 h-4 text-zinc-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Buscar plato (ej. ceviche, lomo, chaufa)..."
+                  className="w-full pl-10 pr-9 py-2.5 bg-zinc-900/90 border border-white/10 rounded-xl text-xs sm:text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-amber-500 transition-colors"
+                />
+                {searchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setSearchQuery("")}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-zinc-400 hover:text-white"
+                    aria-label="Limpiar búsqueda"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                )}
+              </div>
             </div>
 
             {/* Filtros de Categorías */}
-            <div className="flex gap-2 overflow-x-auto pb-2 max-w-full custom-scrollbar">
+            <div className="flex flex-wrap gap-2">
               <button
-                onClick={() => setSelectedCat("all")}
+                onClick={() => { setSelectedCat("all"); setSearchQuery(""); }}
                 className={`px-4 py-2 rounded-xl text-xs font-bold whitespace-nowrap transition-all ${
-                  selectedCat === "all"
+                  selectedCat === "all" && !searchQuery
                     ? "bg-primary text-primary-foreground shadow-lg shadow-primary/20"
                     : "bg-zinc-900 text-zinc-400 hover:text-white border border-white/5"
                 }`}
@@ -722,9 +753,9 @@ export default function Home() {
               {categories.map((c) => (
                 <button
                   key={c.id}
-                  onClick={() => setSelectedCat(c.id)}
+                  onClick={() => { setSelectedCat(c.id); setSearchQuery(""); }}
                   className={`px-4 py-2 rounded-xl text-xs font-bold whitespace-nowrap transition-all ${
-                    selectedCat === c.id
+                    selectedCat === c.id && !searchQuery
                       ? "bg-primary text-primary-foreground shadow-lg shadow-primary/20"
                       : "bg-zinc-900 text-zinc-400 hover:text-white border border-white/5"
                   }`}
@@ -738,6 +769,19 @@ export default function Home() {
           {loading ? (
             <div className="flex justify-center py-20">
               <div className="w-10 h-10 rounded-full border-4 border-primary/20 border-t-primary animate-spin" />
+            </div>
+          ) : filteredMenu.length === 0 ? (
+            <div className="text-center py-16 bg-zinc-900/40 border border-white/5 rounded-3xl">
+              <p className="text-zinc-400 text-sm mb-3">
+                No se encontraron platos para &ldquo;{searchQuery}&rdquo;.
+              </p>
+              <button
+                type="button"
+                onClick={() => setSearchQuery("")}
+                className="px-4 py-2 rounded-xl bg-amber-500 text-zinc-950 font-bold text-xs"
+              >
+                Ver toda la carta
+              </button>
             </div>
           ) : (
             <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-8">

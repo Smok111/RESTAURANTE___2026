@@ -82,6 +82,23 @@ function limpiarNombreMenu(nombre: string): string {
     .trim();
 }
 
+export function normalizarTextoBusqueda(texto: string): string {
+  return texto
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/['’`]/g, "")
+    .toLowerCase()
+    .trim();
+}
+
+export function coincideBusqueda(textoObjetivo: string, query: string): boolean {
+  const qNorm = normalizarTextoBusqueda(query);
+  if (!qNorm) return true;
+  const targetNorm = normalizarTextoBusqueda(textoObjetivo);
+  const tokens = qNorm.split(/\s+/).filter(Boolean);
+  return tokens.every((tok) => targetNorm.includes(tok));
+}
+
 // Combina los platos del día configurados en daily_menus con la carta (menu_items)
 // para que meseros y web pública muestren exactamente el menú de hoy.
 export function combinarMenuHoyConCarta<T extends CartaItemBase>(

@@ -7,6 +7,7 @@ import {
   obtenerMenuHoy,
   normalizarEntradas,
   combinarMenuHoyConCarta,
+  coincideBusqueda,
 } from "@/lib/menuDiario";
 import {
   NotificationPermState,
@@ -45,7 +46,12 @@ import {
   X,
   Star,
   LayoutDashboard,
-  AlertTriangle
+  AlertTriangle,
+  Search,
+  LayoutGrid,
+  List,
+  Zap,
+  SlidersHorizontal
 } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useState, useRef, useMemo, Suspense } from "react";
@@ -131,6 +137,13 @@ function PedidosContent() {
   const [menuItemForEntrada, setMenuItemForEntrada] = useState<MenuItem | null>(null);
   const [entradaChoice, setEntradaChoice] = useState<string>("Sopa del Día");
   const [extraNote, setExtraNote] = useState<string>("");
+  const [modalQuantity, setModalQuantity] = useState<number>(1);
+
+  // Búsqueda instantánea y toma rápida de pedidos
+  const [searchQuery, setSearchQuery] = useState<string>("");
+  const [compactView, setCompactView] = useState<boolean>(false);
+  const [quickEntrada, setQuickEntrada] = useState<string | null>(null);
+  const comandaRef = useRef<HTMLDivElement | null>(null);
 
   const showServidoToast = (mesa: number, id: number) => {
     setServidoToast({ mesa, id });
@@ -340,16 +353,36 @@ function PedidosContent() {
   const dishIncludesEntrada = (item: MenuItem): boolean =>
     item.includes_entrada ?? (item.category_id !== 2 && item.category_id !== 7);
 
+  const openEntradaModalFor = (item: MenuItem) => {
+    const primeraDisponible =
+      entradasHoy.find((e) => e.disponible)?.nombre || "__SIN_ENTRADA__";
+    setMenuItemForEntrada(item);
+    setEntradaChoice(
+      quickEntrada && (quickEntrada === "__SIN_ENTRADA__" || entradasHoy.some((e) => e.nombre === quickEntrada && e.disponible))
+        ? quickEntrada
+        : primeraDisponible
+    );
+    setExtraNote("");
+    setModalQuantity(1);
+  };
+
   const handleItemClick = (item: MenuItem) => {
     if (!item.is_available) return;
     if (dishIncludesEntrada(item)) {
-      const primeraDisponible =
-        entradasHoy.find((e) => e.disponible)?.nombre || "__SIN_ENTRADA__";
-      setMenuItemForEntrada(item);
-      setEntradaChoice(primeraDisponible);
-      setExtraNote("");
+      // Si el mesero fijó una Entrada Rápida disponible, agrega en 1 toque sin abrir modal
+      const quickDisponible =
+        quickEntrada === "__SIN_ENTRADA__" ||
+        (quickEntrada !== null && entradasHoy.some((e) => e.nombre === quickEntrada && e.disponible));
+
+      if (quickEntrada !== null && quickDisponible) {
+        const nota = quickEntrada === "__SIN_ENTRADA__" ? "Sin entrada" : `Entrada: ${quickEntrada}`;
+        addToCart(item, nota, 1);
+        flashAdded(item.id);
+        return;
+      }
+      openEntradaModalFor(item);
     } else {
-      addToCart(item, "");
+      addToCart(item, "", 1);
       flashAdded(item.id);
     }
   };
@@ -363,20 +396,21 @@ function PedidosContent() {
     const finalNote = extraNote.trim()
       ? `${entradaTxt} | ${extraNote.trim()}`
       : entradaTxt;
-    addToCart(menuItemForEntrada, finalNote);
+    addToCart(menuItemForEntrada, finalNote, modalQuantity);
     flashAdded(menuItemForEntrada.id);
     setMenuItemForEntrada(null);
   };
 
-  const addToCart = (item: MenuItem, notes: string = "") => {
+  const addToCart = (item: MenuItem, notes: string = "", qty: number = 1) => {
     if (!item.is_available) return;
+    const safeQty = Math.max(1, qty);
     const cartKey = `${item.id}-${notes.trim()}`;
     setCart(prev => {
       const existing = prev.find(i => i.cartKey === cartKey);
       if (existing) {
-        return prev.map(i => i.cartKey === cartKey ? { ...i, quantity: i.quantity + 1 } : i);
+        return prev.map(i => i.cartKey === cartKey ? { ...i, quantity: i.quantity + safeQty } : i);
       }
-      return [...prev, { ...item, cartKey, quantity: 1, notes }];
+      return [...prev, { ...item, cartKey, quantity: safeQty, notes }];
     });
   };
 
@@ -444,9 +478,17 @@ function PedidosContent() {
 
 
 
-  const filteredItems = selectedCategory === "all" 
-    ? effectiveMenuItems 
-    : effectiveMenuItems.filter(i => i.category_id === selectedCategory);
+  const filteredItems = useMemo(() => {
+    if (searchQuery.trim()) {
+      return effectiveMenuItems.filter((item) => {
+        const catName = categories.find((c) => c.id === item.category_id)?.name || "";
+        return coincideBusqueda(`${item.name} ${item.description || ""} ${catName}`, searchQuery);
+      });
+    }
+    return selectedCategory === "all"
+      ? effectiveMenuItems
+      : effectiveMenuItems.filter((i) => i.category_id === selectedCategory);
+  }, [effectiveMenuItems, selectedCategory, searchQuery, categories]);
 
   const salonTables = tables.slice(0, 8);
   const terrazaTables = tables.slice(8, 12);
@@ -881,16 +923,74 @@ function PedidosContent() {
                   </div>
                 )}
 
-                {/* Categorías */}
-                <div className="flex gap-2 overflow-x-auto pb-4 mb-6 custom-scrollbar">
+                {/* Buscador instantáneo + Selector de vista */}
+                <div className="flex flex-col sm:flex-row gap-3 mb-4">
+                  <div className="relative flex-1">
+                    <Search className="w-4 h-4 text-zinc-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      type="text"
+                      value={searchQuery}
+                      onChange={(e) => setSearchQuery(e.target.value)}
+                      placeholder="Buscar plato en toda la carta (ej. lomo, ceviche, costilla, chaufa)..."
+                      className="w-full pl-10 pr-20 py-3 bg-zinc-900/90 border border-white/10 rounded-2xl text-xs sm:text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-amber-500 transition-colors"
+                    />
+                    {searchQuery && (
+                      <div className="absolute right-2.5 top-1/2 -translate-y-1/2 flex items-center gap-1.5">
+                        <span className="text-[10px] font-bold text-amber-400 bg-amber-500/10 px-2 py-0.5 rounded-full">
+                          {filteredItems.length}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setSearchQuery("")}
+                          className="p-1 text-zinc-400 hover:text-white rounded-lg hover:bg-white/5"
+                          aria-label="Limpiar búsqueda"
+                        >
+                          <X className="w-4 h-4" />
+                        </button>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Toggle Tarjetas vs Lista Rápida */}
+                  <div className="flex items-center bg-zinc-900 border border-white/10 rounded-2xl p-1 shrink-0 self-start sm:self-auto">
+                    <button
+                      type="button"
+                      onClick={() => setCompactView(false)}
+                      className={`px-3 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 transition cursor-pointer ${
+                        !compactView ? "bg-primary text-primary-foreground" : "text-zinc-400 hover:text-white"
+                      }`}
+                      title="Vista con fotos"
+                    >
+                      <LayoutGrid className="w-3.5 h-3.5" />
+                      <span>Tarjetas</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setCompactView(true)}
+                      className={`px-3 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 transition cursor-pointer ${
+                        compactView ? "bg-primary text-primary-foreground" : "text-zinc-400 hover:text-white"
+                      }`}
+                      title="Vista rápida sin fotos para tomar pedidos velozmente"
+                    >
+                      <List className="w-3.5 h-3.5" />
+                      <span>Rápida</span>
+                    </button>
+                  </div>
+                </div>
+
+                {/* Categorías visibles (sin ocultarse en scroll) */}
+                <div className="flex flex-wrap gap-2 mb-4">
                   {categories.map((cat) => (
                     <motion.button
                       key={cat.id}
                       type="button"
                       whileTap={shouldReduceMotion ? undefined : { scale: 0.95 }}
-                      onClick={() => setSelectedCategory(cat.id as any)}
-                      className={`px-4 py-2.5 rounded-xl text-xs font-bold whitespace-nowrap transition-all ${
-                        selectedCategory === cat.id
+                      onClick={() => {
+                        setSelectedCategory(cat.id as any);
+                        setSearchQuery("");
+                      }}
+                      className={`px-3.5 py-2 rounded-xl text-xs font-bold whitespace-nowrap transition-all cursor-pointer ${
+                        selectedCategory === cat.id && !searchQuery.trim()
                           ? "bg-primary text-primary-foreground shadow-md shadow-primary/20"
                           : "bg-zinc-900 text-zinc-400 hover:text-white border border-white/5"
                       }`}
@@ -900,9 +1000,146 @@ function PedidosContent() {
                   ))}
                 </div>
 
+                {/* Barra de Entrada Rápida (1 toque) */}
+                <div className="mb-5 p-3 rounded-2xl bg-zinc-900/70 border border-amber-500/20 flex flex-wrap items-center gap-2">
+                  <span className="text-[11px] font-bold text-amber-400 flex items-center gap-1.5 mr-1">
+                    <Zap className="w-3.5 h-3.5" /> Entrada rápida:
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setQuickEntrada(null)}
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition cursor-pointer ${
+                      quickEntrada === null
+                        ? "bg-amber-500 text-zinc-950 border-amber-400"
+                        : "bg-zinc-950 text-zinc-400 border-white/10 hover:text-white"
+                    }`}
+                  >
+                    Preguntar
+                  </button>
+                  {entradasHoy.map((ent) => {
+                    const active = quickEntrada === ent.nombre && ent.disponible;
+                    return (
+                      <button
+                        key={ent.nombre}
+                        type="button"
+                        disabled={!ent.disponible}
+                        onClick={() => setQuickEntrada(active ? null : ent.nombre)}
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition ${
+                          !ent.disponible
+                            ? "bg-rose-950/20 text-rose-400/60 border-rose-500/20 line-through cursor-not-allowed"
+                            : active
+                            ? "bg-emerald-500 text-zinc-950 border-emerald-400 cursor-pointer"
+                            : "bg-zinc-950 text-zinc-300 border-white/10 hover:border-amber-500/40 cursor-pointer"
+                        }`}
+                      >
+                        1 toque: {ent.nombre}
+                      </button>
+                    );
+                  })}
+                  <button
+                    type="button"
+                    onClick={() => setQuickEntrada(quickEntrada === "__SIN_ENTRADA__" ? null : "__SIN_ENTRADA__")}
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition cursor-pointer ${
+                      quickEntrada === "__SIN_ENTRADA__"
+                        ? "bg-zinc-200 text-zinc-950 border-white"
+                        : "bg-zinc-950 text-zinc-400 border-white/10 hover:text-white"
+                    }`}
+                  >
+                    Sin entrada
+                  </button>
+                </div>
+
                 {loading ? (
                   <div className="flex justify-center py-20">
                     <div className="w-10 h-10 rounded-full border-4 border-primary/20 border-t-primary animate-spin" />
+                  </div>
+                ) : filteredItems.length === 0 ? (
+                  <div className="text-center py-14 bg-zinc-900/50 border border-white/5 rounded-3xl space-y-3">
+                    <p className="text-sm text-zinc-400">
+                      No encontramos platos para <strong className="text-white">&ldquo;{searchQuery}&rdquo;</strong>.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSearchQuery("");
+                        setSelectedCategory("all");
+                      }}
+                      className="px-4 py-2 rounded-xl bg-amber-500 text-zinc-950 font-bold text-xs cursor-pointer"
+                    >
+                      Mostrar toda la carta
+                    </button>
+                  </div>
+                ) : compactView ? (
+                  /* VISTA RÁPIDA COMPACTA */
+                  <div className="grid sm:grid-cols-2 gap-2.5">
+                    {filteredItems.map((item) => {
+                      const isMenuDia = item.category_id === 1;
+                      const llevaEntrada = dishIncludesEntrada(item);
+                      const isAdded = addedItemId === item.id;
+                      return (
+                        <div
+                          key={item.id}
+                          className={`p-3 rounded-2xl border flex items-center justify-between gap-2.5 transition-all ${
+                            !item.is_available
+                              ? "bg-zinc-950/40 border-red-500/20 opacity-55"
+                              : isAdded
+                              ? "bg-emerald-500/15 border-emerald-500/50"
+                              : isMenuDia
+                              ? "bg-zinc-900/70 border-amber-500/30 hover:border-amber-400/70"
+                              : "bg-zinc-900/70 border-white/10 hover:border-primary/40"
+                          }`}
+                        >
+                          <button
+                            type="button"
+                            disabled={!item.is_available}
+                            onClick={() => handleItemClick(item)}
+                            className="flex-1 min-w-0 text-left cursor-pointer disabled:cursor-not-allowed"
+                          >
+                            <div className="flex items-center gap-1.5">
+                              <span className="font-bold text-sm text-white truncate">{item.name}</span>
+                              {llevaEntrada && (
+                                <span className="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-300 text-[9px] font-black shrink-0">
+                                  +Ent.
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-xs font-black text-amber-400 mt-0.5">
+                              S/ {item.price.toFixed(2)}
+                              {!item.is_available && (
+                                <span className="ml-2 text-rose-400 font-bold">• Agotado</span>
+                              )}
+                            </div>
+                          </button>
+
+                          {item.is_available && (
+                            <div className="flex items-center gap-1 shrink-0">
+                              {llevaEntrada && (
+                                <button
+                                  type="button"
+                                  onClick={() => openEntradaModalFor(item)}
+                                  className="p-2 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-zinc-300 transition"
+                                  title="Elegir entrada, cantidad o nota"
+                                >
+                                  <SlidersHorizontal className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => handleItemClick(item)}
+                                className={`px-3 py-2 rounded-xl text-xs font-black transition cursor-pointer flex items-center gap-1 ${
+                                  isAdded
+                                    ? "bg-emerald-500 text-black"
+                                    : "bg-amber-500 hover:bg-amber-400 text-zinc-950"
+                                }`}
+                              >
+                                {isAdded ? <Check className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5" />}
+                                <span>{isAdded ? "Listo" : "Pedir"}</span>
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
                   </div>
                 ) : (
                   <div className="grid sm:grid-cols-2 gap-5">
@@ -914,7 +1151,7 @@ function PedidosContent() {
                         <motion.div 
                           initial={{ opacity: 0, y: 10 }}
                           animate={{ opacity: 1, y: 0 }}
-                          transition={{ delay: i * 0.03 }}
+                          transition={{ delay: Math.min(i, 8) * 0.025 }}
                           key={item.id} 
                           className={`min-w-0 bg-zinc-900/60 border rounded-3xl overflow-hidden flex flex-col justify-between transition-all ${
                             !item.is_available
@@ -924,7 +1161,7 @@ function PedidosContent() {
                               : "border-white/5 hover:border-primary/40 shadow-lg shadow-black/40"
                           }`}
                         >
-                          <div className="relative h-36 w-full bg-zinc-950 overflow-hidden">
+                          <div className="relative h-32 w-full bg-zinc-950 overflow-hidden">
                             {item.image_url ? (
                               <img
                                 src={item.image_url}
@@ -953,52 +1190,72 @@ function PedidosContent() {
                             </div>
                           </div>
 
-                          <div className="p-5 flex flex-col justify-between flex-1 gap-3 min-w-0">
+                          <div className="p-4 sm:p-5 flex flex-col justify-between flex-1 gap-3 min-w-0">
                             <div className="min-w-0">
                               <h3 className="font-bold text-base leading-tight text-white mb-1 break-words">{item.name}</h3>
                               <p className="text-xs text-muted-foreground line-clamp-2 break-words">{item.description}</p>
                             </div>
 
                             {item.is_available ? (
-                              <motion.button
-                                type="button"
-                                onClick={() => handleItemClick(item)}
-                                whileTap={shouldReduceMotion ? undefined : { scale: 0.95 }}
-                                whileHover={shouldReduceMotion ? undefined : { scale: 1.01 }}
-                                className={`w-full py-2.5 rounded-xl border transition-all font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer shadow-sm ${
-                                  addedItemId === item.id
-                                    ? "bg-emerald-500 text-black border-emerald-400 shadow-emerald-500/30"
-                                    : isMenuDia
-                                    ? "bg-amber-500/20 text-amber-300 border-amber-500/40 hover:bg-amber-500 hover:text-black"
-                                    : "border-white/10 hover:bg-primary hover:text-primary-foreground hover:border-primary text-zinc-200"
-                                }`}
-                              >
-                                <AnimatePresence mode="wait" initial={false}>
-                                  {addedItemId === item.id ? (
-                                    <motion.span
-                                      key="added"
-                                      initial={shouldReduceMotion ? false : { opacity: 0, y: 4 }}
-                                      animate={{ opacity: 1, y: 0 }}
-                                      exit={shouldReduceMotion ? undefined : { opacity: 0, y: -4 }}
-                                      className="flex items-center gap-1.5"
-                                    >
-                                      <Check className="w-3.5 h-3.5" />
-                                      <span>Agregado</span>
-                                    </motion.span>
-                                  ) : (
-                                    <motion.span
-                                      key="idle"
-                                      initial={shouldReduceMotion ? false : { opacity: 0, y: 4 }}
-                                      animate={{ opacity: 1, y: 0 }}
-                                      exit={shouldReduceMotion ? undefined : { opacity: 0, y: -4 }}
-                                      className="flex items-center gap-1.5"
-                                    >
-                                      <Plus className="w-3.5 h-3.5" />
-                                      <span>{llevaEntrada ? "Elegir Entrada & Pedir" : "Agregar al Pedido"}</span>
-                                    </motion.span>
-                                  )}
-                                </AnimatePresence>
-                              </motion.button>
+                              <div className="flex items-center gap-2">
+                                <motion.button
+                                  type="button"
+                                  onClick={() => handleItemClick(item)}
+                                  whileTap={shouldReduceMotion ? undefined : { scale: 0.95 }}
+                                  whileHover={shouldReduceMotion ? undefined : { scale: 1.01 }}
+                                  className={`flex-1 py-2.5 rounded-xl border transition-all font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer shadow-sm ${
+                                    addedItemId === item.id
+                                      ? "bg-emerald-500 text-black border-emerald-400 shadow-emerald-500/30"
+                                      : isMenuDia
+                                      ? "bg-amber-500/20 text-amber-300 border-amber-500/40 hover:bg-amber-500 hover:text-black"
+                                      : "border-white/10 hover:bg-primary hover:text-primary-foreground hover:border-primary text-zinc-200"
+                                  }`}
+                                >
+                                  <AnimatePresence mode="wait" initial={false}>
+                                    {addedItemId === item.id ? (
+                                      <motion.span
+                                        key="added"
+                                        initial={shouldReduceMotion ? false : { opacity: 0, y: 4 }}
+                                        animate={{ opacity: 1, y: 0 }}
+                                        exit={shouldReduceMotion ? undefined : { opacity: 0, y: -4 }}
+                                        className="flex items-center gap-1.5"
+                                      >
+                                        <Check className="w-3.5 h-3.5" />
+                                        <span>Agregado</span>
+                                      </motion.span>
+                                    ) : (
+                                      <motion.span
+                                        key="idle"
+                                        initial={shouldReduceMotion ? false : { opacity: 0, y: 4 }}
+                                        animate={{ opacity: 1, y: 0 }}
+                                        exit={shouldReduceMotion ? undefined : { opacity: 0, y: -4 }}
+                                        className="flex items-center gap-1.5"
+                                      >
+                                        <Plus className="w-3.5 h-3.5" />
+                                        <span>
+                                          {llevaEntrada
+                                            ? quickEntrada
+                                              ? quickEntrada === "__SIN_ENTRADA__"
+                                                ? "Agregar (Sin entrada)"
+                                                : `1 toque: ${quickEntrada}`
+                                              : "Elegir Entrada & Pedir"
+                                            : "Agregar al Pedido"}
+                                        </span>
+                                      </motion.span>
+                                    )}
+                                  </AnimatePresence>
+                                </motion.button>
+                                {llevaEntrada && quickEntrada !== null && (
+                                  <button
+                                    type="button"
+                                    onClick={() => openEntradaModalFor(item)}
+                                    className="p-2.5 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-zinc-300 border border-white/10 transition cursor-pointer shrink-0"
+                                    title="Elegir otra entrada, cantidad o nota"
+                                  >
+                                    <SlidersHorizontal className="w-4 h-4" />
+                                  </button>
+                                )}
+                              </div>
                             ) : (
                               <div className="w-full py-2 rounded-xl bg-red-500/10 border border-red-500/20 text-red-400 font-bold text-xs text-center">
                                 Agotado
@@ -1014,7 +1271,7 @@ function PedidosContent() {
               </div>
 
               {/* Sección Comanda Actual */}
-              <div className="lg:col-span-1 min-w-0">
+              <div ref={comandaRef} className="lg:col-span-1 min-w-0">
                 <div className="sticky top-28 bg-zinc-900/90 border border-white/10 rounded-3xl p-4 sm:p-6 shadow-2xl backdrop-blur-xl">
                   <div className="flex items-center justify-between mb-6 pb-4 border-b border-white/5">
                     <div className="flex items-center gap-3">
@@ -1296,15 +1553,68 @@ function PedidosContent() {
                 </motion.button>
               </div>
 
-              <div className="mb-6">
+              {/* Cantidad + Chips de indicaciones rápidas */}
+              <div className="flex items-center justify-between gap-3 mb-4 p-3 rounded-2xl bg-zinc-950 border border-white/10">
+                <span className="text-xs font-bold text-zinc-300">Cantidad</span>
+                <div className="flex items-center gap-1 bg-zinc-900 rounded-xl p-1 border border-white/10">
+                  <button
+                    type="button"
+                    onClick={() => setModalQuantity((q) => Math.max(1, q - 1))}
+                    className="w-9 h-9 flex items-center justify-center rounded-lg hover:bg-white/10 text-zinc-200 cursor-pointer"
+                  >
+                    <Minus className="w-4 h-4" />
+                  </button>
+                  <span className="w-8 text-center font-black text-sm text-amber-400">{modalQuantity}</span>
+                  <button
+                    type="button"
+                    onClick={() => setModalQuantity((q) => q + 1)}
+                    className="w-9 h-9 flex items-center justify-center rounded-lg hover:bg-white/10 text-zinc-200 cursor-pointer"
+                  >
+                    <Plus className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+
+              <div className="mb-5">
                 <label className="block text-[11px] font-semibold text-zinc-400 mb-1.5">
-                  Indicación extra para cocina (Opcional):
+                  Indicación rápida para cocina (Opcional):
                 </label>
+                <div className="flex flex-wrap gap-1.5 mb-2">
+                  {["Para llevar", "Sin ají", "Bien dorado", "Sin ensalada", "Sin cebolla", "Poco arroz"].map((chip) => {
+                    const activo = extraNote.toLowerCase().includes(chip.toLowerCase());
+                    return (
+                      <button
+                        key={chip}
+                        type="button"
+                        onClick={() => {
+                          if (activo) {
+                            setExtraNote((prev) =>
+                              prev
+                                .split(",")
+                                .map((s) => s.trim())
+                                .filter((s) => s && s.toLowerCase() !== chip.toLowerCase())
+                                .join(", ")
+                            );
+                          } else {
+                            setExtraNote((prev) => (prev.trim() ? `${prev.trim()}, ${chip}` : chip));
+                          }
+                        }}
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition cursor-pointer ${
+                          activo
+                            ? "bg-amber-500/25 border-amber-500 text-amber-300"
+                            : "bg-zinc-950 border-white/10 text-zinc-400 hover:text-white"
+                        }`}
+                      >
+                        {chip}
+                      </button>
+                    );
+                  })}
+                </div>
                 <input
                   type="text"
                   value={extraNote}
                   onChange={(e) => setExtraNote(e.target.value)}
-                  placeholder="Ej. bien dorado, sin ensalada, presa pierna..."
+                  placeholder="Otra indicación (ej. presa pierna, término medio...)"
                   className="w-full bg-zinc-950 border border-white/10 rounded-xl px-3.5 py-2.5 text-xs text-white focus:outline-none focus:border-amber-500"
                 />
               </div>
@@ -1324,13 +1634,38 @@ function PedidosContent() {
                   onClick={confirmEntradaModal}
                   className="flex-1 py-3 bg-gradient-to-r from-amber-500 to-amber-600 text-black font-extrabold rounded-xl text-xs transition-all shadow-md shadow-amber-500/20 cursor-pointer"
                 >
-                  Agregar • S/ {menuItemForEntrada.price.toFixed(2)}
+                  Agregar {modalQuantity > 1 ? `(${modalQuantity}) ` : ""}• S/ {(menuItemForEntrada.price * modalQuantity).toFixed(2)}
                 </motion.button>
               </div>
             </motion.div>
           </div>
         )}
       </AnimatePresence>
+
+      {/* Barra flotante inferior en móvil para ir rápido a la comanda */}
+      {viewMode === "carta" && cart.length > 0 && (
+        <div className="fixed bottom-3 left-3 right-3 z-40 lg:hidden">
+          <div className="bg-zinc-900/95 border border-amber-500/40 backdrop-blur-xl rounded-2xl p-3 shadow-2xl flex items-center justify-between gap-3">
+            <button
+              type="button"
+              onClick={() => comandaRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })}
+              className="text-left min-w-0 flex-1"
+            >
+              <div className="text-[11px] font-bold text-amber-400">
+                Mesa {tableNumber} • {totalUnits} {totalUnits === 1 ? "plato" : "platos"}
+              </div>
+              <div className="text-base font-black text-white">S/ {total.toFixed(2)}</div>
+            </button>
+            <button
+              type="button"
+              onClick={() => comandaRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })}
+              className="px-4 py-2.5 rounded-xl bg-amber-500 text-zinc-950 font-black text-xs shrink-0"
+            >
+              Ver Comanda ↓
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
