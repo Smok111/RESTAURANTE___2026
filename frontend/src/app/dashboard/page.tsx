@@ -7,6 +7,7 @@ import {
   obtenerMenuHoy,
   actualizarStockDiario,
   normalizarEntradas,
+  etiquetaMesa,
 } from "@/lib/menuDiario";
 
 import { useEffect, useRef, useState } from "react";
@@ -69,6 +70,7 @@ type OrderItem = {
 type Order = {
   id: number;
   table_number: number;
+  customer_name?: string;
   status: string;
   total_amount: number;
   created_at: string;
@@ -930,7 +932,7 @@ export default function Dashboard() {
                           <td className="py-3 px-4 font-bold">#{order.id.toString().padStart(4, '0')}</td>
                           <td className="py-3 px-4">
                             <span className="px-3 py-1 bg-zinc-800 rounded-lg text-xs font-bold border border-white/5">
-                              Mesa {order.table_number}
+                              {etiquetaMesa(order.table_number, order.customer_name)}
                             </span>
                           </td>
                           <td className="py-3 px-4">
@@ -981,7 +983,7 @@ export default function Dashboard() {
                     {orders.map((order) => (
                       <tr key={order.id} className="hover:bg-white/5 transition-colors">
                         <td className="py-4 px-4 font-bold text-zinc-300">#{order.id.toString().padStart(4, '0')}</td>
-                        <td className="py-4 px-4 font-bold">Mesa {order.table_number}</td>
+                        <td className="py-4 px-4 font-bold">{etiquetaMesa(order.table_number, order.customer_name)}</td>
                         <td className="py-4 px-4 text-zinc-400 text-xs">
                           {order.created_at ? new Date(order.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : "-"}
                         </td>
@@ -1781,7 +1783,7 @@ export default function Dashboard() {
                   <h3 className="text-xl font-bold flex items-center gap-2">
                     Comanda #{selectedOrderDetails.id}
                     <span className="text-xs px-2.5 py-0.5 rounded-full bg-primary/20 text-primary border border-primary/30">
-                      Mesa {selectedOrderDetails.table_number}
+                      {etiquetaMesa(selectedOrderDetails.table_number, selectedOrderDetails.customer_name)}
                     </span>
                   </h3>
                   <p className="text-xs text-zinc-400">

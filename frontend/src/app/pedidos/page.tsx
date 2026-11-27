@@ -8,6 +8,7 @@ import {
   normalizarEntradas,
   combinarMenuHoyConCarta,
   coincideBusqueda,
+  etiquetaMesa,
 } from "@/lib/menuDiario";
 import {
   NotificationPermState,
@@ -51,7 +52,8 @@ import {
   LayoutGrid,
   List,
   Zap,
-  SlidersHorizontal
+  SlidersHorizontal,
+  ShoppingBag
 } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useState, useRef, useMemo, Suspense } from "react";
@@ -143,7 +145,9 @@ function PedidosContent() {
   const [searchQuery, setSearchQuery] = useState<string>("");
   const [compactView, setCompactView] = useState<boolean>(false);
   const [quickEntrada, setQuickEntrada] = useState<string | null>(null);
+  const [takeawayCustomer, setTakeawayCustomer] = useState<string>("");
   const comandaRef = useRef<HTMLDivElement | null>(null);
+  const isParaLlevar = tableNumber === "0";
 
   const showServidoToast = (mesa: number, id: number) => {
     setServidoToast({ mesa, id });
@@ -262,7 +266,7 @@ function PedidosContent() {
           const primero = nuevosListos[0];
           const msg =
             nuevosListos.length === 1
-              ? `¡Mesa ${primero.table_number} lista para servir! (Orden #${String(primero.id).padStart(4, "0")})`
+              ? `¡${etiquetaMesa(primero.table_number, primero.customer_name)} listo para servir! (Orden #${String(primero.id).padStart(4, "0")})`
               : `¡${nuevosListos.length} pedidos listos en cocina para servir!`;
           setReadyAlertBanner(msg);
           setTimeout(() => setReadyAlertBanner((prev) => (prev === msg ? null : prev)), 5000);
@@ -438,9 +442,14 @@ function PedidosContent() {
   const submitOrder = async () => {
     if (cart.length === 0) return;
     setIsSubmitting(true);
-    
+
+    const parsedTable = parseInt(tableNumber, 10);
+    const mesaFinal = Number.isNaN(parsedTable) ? 1 : parsedTable;
+    const clienteLlevar = mesaFinal === 0 ? takeawayCustomer.trim() : "";
+
     const payload = {
-      table_number: parseInt(tableNumber) || 1,
+      table_number: mesaFinal,
+      customer_name: clienteLlevar,
       waiter_id: user?.id || 2,
       items: cart.map(item => ({
         menu_item_id: item.id,
@@ -459,8 +468,9 @@ function PedidosContent() {
       
       if (res.ok) {
         const data = await res.json();
-        setSuccessMsg(`¡Comanda enviada a Cocina para Mesa ${tableNumber}! (Orden #${data.order_id})`);
+        setSuccessMsg(`¡Comanda enviada a Cocina (${etiquetaMesa(mesaFinal, clienteLlevar)})! Orden #${data.order_id}`);
         setCart([]);
+        if (mesaFinal === 0) setTakeawayCustomer("");
         loadData();
       } else {
         const errData = await res.json().catch(() => ({}));
@@ -527,7 +537,9 @@ function PedidosContent() {
           >
             <CheckCircle2 className="w-5 h-5 shrink-0" />
             <div>
-              <div className="font-black text-sm">¡Mesa {servidoToast.mesa} confirmada!</div>
+              <div className="font-black text-sm">
+                ¡{etiquetaMesa(servidoToast.mesa)} confirmada!
+              </div>
               <div className="text-[11px] font-semibold opacity-75">Lista para cobrar en caja 💳</div>
             </div>
             {/* Barra de progreso */}
@@ -559,8 +571,8 @@ function PedidosContent() {
           </div>
 
 
-          {/* Selector de Modos: Plano vs Carta */}
-          <div className="order-last w-full sm:order-none sm:w-auto flex items-center bg-zinc-950 p-1.5 rounded-2xl border border-white/10">
+          {/* Selector de Modos: Plano vs Carta + Para Llevar */}
+          <div className="order-last w-full sm:order-none sm:w-auto flex items-center bg-zinc-950 p-1.5 rounded-2xl border border-white/10 gap-1">
             <motion.button
               type="button"
               onClick={() => setViewMode("plano")}
@@ -586,10 +598,10 @@ function PedidosContent() {
               onClick={() => setViewMode("carta")}
               whileTap={shouldReduceMotion ? undefined : { scale: 0.97 }}
               className={`relative flex-1 sm:flex-none justify-center flex items-center gap-2 px-3 sm:px-4 py-2 rounded-xl text-xs font-bold transition-colors ${
-                viewMode === "carta" ? "text-primary-foreground" : "text-zinc-400 hover:text-white"
+                viewMode === "carta" && !isParaLlevar ? "text-primary-foreground" : "text-zinc-400 hover:text-white"
               }`}
             >
-              {viewMode === "carta" && (
+              {viewMode === "carta" && !isParaLlevar && (
                 <motion.span
                   layoutId={shouldReduceMotion ? undefined : "view-mode-pill"}
                   transition={{ type: "spring", stiffness: 420, damping: 34 }}
@@ -598,7 +610,34 @@ function PedidosContent() {
               )}
               <span className="relative z-10 flex items-center gap-2">
                 <ShoppingCart className="w-4 h-4" />
-                <span className="whitespace-nowrap">Tomar Pedido (Mesa {tableNumber})</span>
+                <span className="whitespace-nowrap">
+                  {isParaLlevar ? "Carta / Mesas" : `Tomar Pedido (Mesa ${tableNumber})`}
+                </span>
+              </span>
+            </motion.button>
+            <motion.button
+              type="button"
+              onClick={() => {
+                setTableNumber("0");
+                setViewMode("carta");
+              }}
+              whileTap={shouldReduceMotion ? undefined : { scale: 0.97 }}
+              className={`relative flex-1 sm:flex-none justify-center flex items-center gap-1.5 px-3 sm:px-4 py-2 rounded-xl text-xs font-bold transition-colors ${
+                viewMode === "carta" && isParaLlevar
+                  ? "text-white"
+                  : "text-violet-300 hover:text-white bg-violet-500/10 border border-violet-500/25"
+              }`}
+            >
+              {viewMode === "carta" && isParaLlevar && (
+                <motion.span
+                  layoutId={shouldReduceMotion ? undefined : "view-mode-pill"}
+                  transition={{ type: "spring", stiffness: 420, damping: 34 }}
+                  className="absolute inset-0 rounded-xl bg-violet-600 shadow-lg shadow-violet-500/25"
+                />
+              )}
+              <span className="relative z-10 flex items-center gap-1.5">
+                <ShoppingBag className="w-4 h-4" />
+                <span className="whitespace-nowrap">Para Llevar</span>
               </span>
             </motion.button>
           </div>
@@ -730,7 +769,7 @@ function PedidosContent() {
                   }}
                   className="px-4 py-2 bg-emerald-500 hover:bg-emerald-400 text-black font-extrabold text-xs rounded-xl transition-all active:scale-95 shadow-md flex items-center gap-2 cursor-pointer"
                 >
-                  <CheckCircle2 className="w-4 h-4" /> Mesa {ro.table_number}: Servido ✓
+                  <CheckCircle2 className="w-4 h-4" /> {etiquetaMesa(ro.table_number, ro.customer_name)}: Servido ✓
                 </button>
               ))}
             </div>
@@ -759,19 +798,32 @@ function PedidosContent() {
                 </p>
               </div>
 
-              {/* Leyenda de colores grandes */}
-              <div className="flex flex-wrap gap-4 bg-zinc-950/80 p-4 rounded-2xl border border-white/5 text-xs font-bold">
-                <div className="flex items-center gap-2">
-                  <span className="w-4 h-4 rounded-full bg-emerald-500 shadow-[0_0_12px_rgba(16,185,129,0.7)]" />
-                  <span className="text-emerald-400">Libre (Disponible)</span>
-                </div>
-                <div className="flex items-center gap-2">
-                  <span className="w-4 h-4 rounded-full bg-amber-500 shadow-[0_0_12px_rgba(245,158,11,0.7)]" />
-                  <span className="text-amber-400">Ocupada (En Cocina)</span>
-                </div>
-                <div className="flex items-center gap-2">
-                  <span className="w-4 h-4 rounded-full bg-blue-500 shadow-[0_0_12px_rgba(59,130,246,0.7)]" />
-                  <span className="text-blue-400">Por Cobrar (Cuenta)</span>
+              {/* Leyenda + Botón directo Para Llevar */}
+              <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTableNumber("0");
+                    setViewMode("carta");
+                  }}
+                  className="px-5 py-3.5 rounded-2xl bg-gradient-to-r from-violet-600 to-fuchsia-600 hover:brightness-110 text-white font-black text-xs flex items-center justify-center gap-2 shadow-lg shadow-violet-600/25 transition cursor-pointer"
+                >
+                  <ShoppingBag className="w-4 h-4" />
+                  <span>Pedido Para Llevar (Sin Mesa)</span>
+                </button>
+                <div className="flex flex-wrap gap-4 bg-zinc-950/80 p-4 rounded-2xl border border-white/5 text-xs font-bold">
+                  <div className="flex items-center gap-2">
+                    <span className="w-4 h-4 rounded-full bg-emerald-500 shadow-[0_0_12px_rgba(16,185,129,0.7)]" />
+                    <span className="text-emerald-400">Libre (Disponible)</span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span className="w-4 h-4 rounded-full bg-amber-500 shadow-[0_0_12px_rgba(245,158,11,0.7)]" />
+                    <span className="text-amber-400">Ocupada (En Cocina)</span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span className="w-4 h-4 rounded-full bg-blue-500 shadow-[0_0_12px_rgba(59,130,246,0.7)]" />
+                    <span className="text-blue-400">Por Cobrar (Cuenta)</span>
+                  </div>
                 </div>
               </div>
             </div>
@@ -835,28 +887,54 @@ function PedidosContent() {
             animate={{ opacity: 1, y: 0 }} 
             transition={{ duration: 0.3 }}
           >
-            {/* Cabecera de Mesa Activa */}
-            <div className="bg-zinc-900/60 border border-white/10 rounded-3xl p-6 mb-8 backdrop-blur-md flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
-              <div className="flex items-start sm:items-center gap-3 sm:gap-4 min-w-0">
-                <div className="w-14 h-14 sm:w-16 sm:h-16 shrink-0 rounded-2xl bg-primary/20 border border-primary/30 flex items-center justify-center text-primary font-black text-xl sm:text-2xl shadow-lg shadow-primary/20">
-                  M{tableNumber}
+            {/* Cabecera de Mesa Activa / Para Llevar */}
+            <div className={`bg-zinc-900/60 border rounded-3xl p-6 mb-8 backdrop-blur-md flex flex-col md:flex-row justify-between items-start md:items-center gap-4 ${
+              isParaLlevar ? "border-violet-500/40" : "border-white/10"
+            }`}>
+              <div className="flex items-start sm:items-center gap-3 sm:gap-4 min-w-0 flex-1">
+                <div className={`w-14 h-14 sm:w-16 sm:h-16 shrink-0 rounded-2xl border flex items-center justify-center font-black text-xl sm:text-2xl shadow-lg ${
+                  isParaLlevar
+                    ? "bg-violet-500/20 border-violet-500/40 text-violet-300 shadow-violet-500/20"
+                    : "bg-primary/20 border-primary/30 text-primary shadow-primary/20"
+                }`}>
+                  {isParaLlevar ? <ShoppingBag className="w-7 h-7" /> : `M${tableNumber}`}
                 </div>
-                <div className="min-w-0">
+                <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-2">
-                    <h2 className="text-xl sm:text-2xl font-black text-white">Comanda Mesa {tableNumber}</h2>
-                    <span className={`px-2.5 py-0.5 rounded-full text-xs font-bold uppercase tracking-wider ${
-                      currentTableInfo?.status === "Libre" ? "bg-emerald-500/20 text-emerald-400 border border-emerald-500/30" :
-                      currentTableInfo?.status === "Ocupada" ? "bg-amber-500/20 text-amber-400 border border-amber-500/30 animate-pulse" :
-                      "bg-blue-500/20 text-blue-400 border border-blue-500/30"
-                    }`}>
-                      {currentTableInfo?.status || "Libre"}
-                    </span>
+                    <h2 className="text-xl sm:text-2xl font-black text-white">
+                      {isParaLlevar ? "Pedido Para Llevar" : `Comanda Mesa ${tableNumber}`}
+                    </h2>
+                    {isParaLlevar ? (
+                      <span className="px-2.5 py-0.5 rounded-full text-xs font-bold uppercase tracking-wider bg-violet-500/20 text-violet-300 border border-violet-500/30">
+                        Sin Mesa • Empaque
+                      </span>
+                    ) : (
+                      <span className={`px-2.5 py-0.5 rounded-full text-xs font-bold uppercase tracking-wider ${
+                        currentTableInfo?.status === "Libre" ? "bg-emerald-500/20 text-emerald-400 border border-emerald-500/30" :
+                        currentTableInfo?.status === "Ocupada" ? "bg-amber-500/20 text-amber-400 border border-amber-500/30 animate-pulse" :
+                        "bg-blue-500/20 text-blue-400 border border-blue-500/30"
+                      }`}>
+                        {currentTableInfo?.status || "Libre"}
+                      </span>
+                    )}
                   </div>
-                  <p className="text-xs text-zinc-400 mt-1">
-                    {currentTableInfo?.status === "Ocupada" 
-                      ? `Esta mesa tiene una orden activa (#${currentTableInfo.order_id}). Puedes agregarle más platos.` 
-                      : "Mesa lista para registrar una nueva orden de comida."}
-                  </p>
+                  {isParaLlevar ? (
+                    <div className="mt-2 max-w-sm">
+                      <input
+                        type="text"
+                        value={takeawayCustomer}
+                        onChange={(e) => setTakeawayCustomer(e.target.value)}
+                        placeholder="Nombre para bolsa/ticket (opcional, ej. Carlos)"
+                        className="w-full px-3 py-1.5 bg-zinc-950 border border-violet-500/30 rounded-xl text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-violet-400"
+                      />
+                    </div>
+                  ) : (
+                    <p className="text-xs text-zinc-400 mt-1">
+                      {currentTableInfo?.status === "Ocupada" 
+                        ? `Esta mesa tiene una orden activa (#${currentTableInfo.order_id}). Puedes agregarle más platos.` 
+                        : "Mesa lista para registrar una nueva orden de comida."}
+                    </p>
+                  )}
                 </div>
               </div>
 
@@ -872,12 +950,25 @@ function PedidosContent() {
               </motion.button>
             </div>
 
-            {/* Selector de Mesas Rápido (Espacioso, no apretado) */}
+            {/* Selector de Mesas Rápido + Para Llevar */}
             <div className="mb-8">
               <div className="text-xs font-bold text-zinc-400 uppercase tracking-wider mb-3">
-                Selección Rápida de Mesa:
+                Selección Rápida de Mesa o Para Llevar:
               </div>
-              <div className="grid grid-cols-4 sm:grid-cols-6 lg:grid-cols-12 gap-2">
+              <div className="grid grid-cols-4 sm:grid-cols-7 lg:grid-cols-[auto_repeat(12,minmax(0,1fr))] gap-2">
+                <motion.button
+                  type="button"
+                  whileTap={shouldReduceMotion ? undefined : { scale: 0.94 }}
+                  onClick={() => setTableNumber("0")}
+                  className={`py-2.5 px-3 rounded-xl font-black text-xs transition-all border flex items-center justify-center gap-1 col-span-2 sm:col-span-1 cursor-pointer ${
+                    isParaLlevar
+                      ? "bg-violet-600 text-white border-violet-400 shadow-lg shadow-violet-600/30"
+                      : "bg-violet-500/10 text-violet-300 border-violet-500/30 hover:bg-violet-500/20"
+                  }`}
+                >
+                  <ShoppingBag className="w-3.5 h-3.5" />
+                  <span>Llevar</span>
+                </motion.button>
                 {Array.from({ length: 12 }, (_, i) => i + 1).map((num) => {
                   const tbl = tables.find(t => t.table_number === num);
                   const isSel = tableNumber === num.toString();
@@ -1294,7 +1385,9 @@ function PedidosContent() {
                       </div>
                       <div>
                         <h2 className="text-xl font-black">Comanda Actual</h2>
-                        <span className="text-xs text-primary font-bold">MESA {tableNumber}</span>
+                        <span className={`text-xs font-bold uppercase ${isParaLlevar ? "text-violet-300" : "text-primary"}`}>
+                          {etiquetaMesa(parseInt(tableNumber, 10) || 0, takeawayCustomer)}
+                        </span>
                       </div>
                     </div>
                     {cart.length > 0 && (
@@ -1325,7 +1418,7 @@ function PedidosContent() {
                     </motion.div>
                   ) : cart.length === 0 ? (
                     <div className="text-center py-12 text-muted-foreground text-sm">
-                      La comanda está vacía.<br/>Agrega platos de la carta para Mesa {tableNumber}.
+                      La comanda está vacía.<br/>Agrega platos de la carta para {etiquetaMesa(parseInt(tableNumber, 10) || 0, takeawayCustomer)}.
                     </div>
                   ) : (
                     <div className="flex flex-col gap-6">
@@ -1435,7 +1528,7 @@ function PedidosContent() {
                           {isSubmitting ? (
                             <div className="w-5 h-5 rounded-full border-2 border-primary-foreground/20 border-t-primary-foreground animate-spin" />
                           ) : (
-                            `Enviar a Cocina (Mesa ${tableNumber})`
+                            `Enviar a Cocina (${etiquetaMesa(parseInt(tableNumber, 10) || 0, takeawayCustomer)})`
                           )}
                         </motion.button>
                       </div>
@@ -1652,7 +1745,7 @@ function PedidosContent() {
               className="text-left min-w-0 flex-1"
             >
               <div className="text-[11px] font-bold text-amber-400">
-                Mesa {tableNumber} • {totalUnits} {totalUnits === 1 ? "plato" : "platos"}
+                {etiquetaMesa(parseInt(tableNumber, 10) || 0, takeawayCustomer)} • {totalUnits} {totalUnits === 1 ? "plato" : "platos"}
               </div>
               <div className="text-base font-black text-white">S/ {total.toFixed(2)}</div>
             </button>

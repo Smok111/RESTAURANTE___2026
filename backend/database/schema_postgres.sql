@@ -47,6 +47,7 @@ CREATE TABLE IF NOT EXISTS orders (
     customer_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
     waiter_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
     table_number INTEGER,
+    customer_name VARCHAR(100),
     status VARCHAR(50) DEFAULT 'Pendiente',
     total_amount NUMERIC(10, 2) DEFAULT 0.00,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
@@ -88,6 +89,7 @@ CREATE TABLE IF NOT EXISTS reservations (
 
 -- Migraciones idempotentes para bases de datos ya existentes.
 ALTER TABLE users ADD COLUMN IF NOT EXISTS phone VARCHAR(30);
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS customer_name VARCHAR(100);
 ALTER TABLE reservations ADD COLUMN IF NOT EXISTS user_id INTEGER REFERENCES users(id) ON DELETE SET NULL;
 CREATE INDEX IF NOT EXISTS idx_reservations_user_id ON reservations(user_id);
 CREATE INDEX IF NOT EXISTS idx_reservations_email ON reservations(email);

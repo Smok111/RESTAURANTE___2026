@@ -99,6 +99,14 @@ export function coincideBusqueda(textoObjetivo: string, query: string): boolean 
   return tokens.every((tok) => targetNorm.includes(tok));
 }
 
+export function etiquetaMesa(tableNumber: number, customerName?: string): string {
+  if (!tableNumber || tableNumber <= 0) {
+    const cli = (customerName || "").trim();
+    return cli ? `Para Llevar (${cli})` : "Para Llevar";
+  }
+  return `Mesa ${tableNumber}`;
+}
+
 // Combina los platos del día configurados en daily_menus con la carta (menu_items)
 // para que meseros y web pública muestren exactamente el menú de hoy.
 export function combinarMenuHoyConCarta<T extends CartaItemBase>(

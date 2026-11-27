@@ -8,6 +8,7 @@ import {
   actualizarStockDiario,
   togglePlatoCarta,
   normalizarEntradas,
+  etiquetaMesa,
 } from "@/lib/menuDiario";
 import {
   NotificationPermState,
@@ -53,6 +54,7 @@ type OrderItem = {
 type KitchenOrder = {
   id: number;
   table_number: number;
+  customer_name?: string;
   status: "Pendiente" | "Preparando";
   created_at: string;
   waiter_name?: string;
@@ -168,7 +170,7 @@ export default function Cocina() {
               vibrationPattern: [320, 120, 320, 120, 480],
               title:
                 newOrders.length === 1
-                  ? `Nueva Comanda • Mesa ${first.table_number}`
+                  ? `Nueva Comanda • ${etiquetaMesa(first.table_number, first.customer_name)}`
                   : `${newOrders.length} Nuevas Comandas en Cocina`,
               body: resumenItems || `Orden #${first.id.toString().padStart(4, "0")}`,
               tag: `kitchen-order-${first.id}`,
@@ -465,9 +467,17 @@ export default function Cocina() {
                   <div className={`px-4 sm:px-5 py-3 border-b flex flex-wrap gap-2 justify-between items-center ${
                     order.status === "Preparando" ? "bg-primary/10 border-primary/20" : "bg-amber-500/10 border-amber-500/20"
                   }`}>
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-2 flex-wrap">
                       <span className="font-black text-xl">#{order.id.toString().padStart(4, "0")}</span>
-                      <span className="px-2.5 py-1 bg-white/10 rounded-md text-xs font-bold tracking-wider">MESA {order.table_number}</span>
+                      {order.table_number === 0 ? (
+                        <span className="px-2.5 py-1 bg-violet-500/25 text-violet-200 border border-violet-400/40 rounded-md text-xs font-black tracking-wider">
+                          🛍️ {etiquetaMesa(order.table_number, order.customer_name).toUpperCase()}
+                        </span>
+                      ) : (
+                        <span className="px-2.5 py-1 bg-white/10 rounded-md text-xs font-bold tracking-wider">
+                          MESA {order.table_number}
+                        </span>
+                      )}
                     </div>
                     <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-widest">
                       {order.status === "Pendiente" ? (

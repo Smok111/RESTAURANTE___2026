@@ -1,6 +1,7 @@
 "use client";
 
 import { apiFetch } from "@/lib/api";
+import { etiquetaMesa } from "@/lib/menuDiario";
 
 import { useEffect, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
@@ -38,6 +39,7 @@ type OrderItem = {
 type Order = {
   id: number;
   table_number: number;
+  customer_name?: string;
   status: string;
   total_amount: number;
   created_at: string;
@@ -48,6 +50,7 @@ type Payment = {
   id: number;
   order_id: number;
   table_number: number;
+  customer_name?: string;
   payment_method: string;
   amount: number;
   status: string;
@@ -96,7 +99,7 @@ function BoletaTicket({ data }: { data: TicketCajaData }) {
           {titulo}
         </div>
         <p className="text-[10px] text-zinc-500 mt-1">
-          {data.serie}-{data.numero} | Mesa {data.order.table_number}
+          {data.serie}-{data.numero} | {etiquetaMesa(data.order.table_number, data.order.customer_name)}
         </p>
         <p className="text-[10px] text-zinc-500">{data.date}</p>
       </div>
@@ -106,8 +109,8 @@ function BoletaTicket({ data }: { data: TicketCajaData }) {
         <div>{data.tipo === "factura" ? "RUC" : "DNI"}: {data.clienteDocumento}</div>
         {data.clienteDireccion && <div>DIR: {data.clienteDireccion}</div>}
         {data.clienteTelefono && <div>TEL: {data.clienteTelefono}</div>}
-        {(data.tipo === "boleta" || data.tipo === "factura") && data.order.table_number ? (
-          <div>ATENDIDO EN: Mesa {data.order.table_number}</div>
+        {(data.tipo === "boleta" || data.tipo === "factura") ? (
+          <div>ATENDIDO EN: {etiquetaMesa(data.order.table_number, data.order.customer_name)}</div>
         ) : null}
       </div>
 
@@ -445,7 +448,7 @@ export default function CajaPage() {
           if (itemsVenta.length === 0) {
             itemsVenta.push({
               producto_id: 0,
-              nombre: `Consumo Mesa ${selectedOrder.table_number}`,
+              nombre: `Consumo ${etiquetaMesa(selectedOrder.table_number, selectedOrder.customer_name)}`,
               cantidad: 1,
               precio_unitario: total,
               subtotal: total,
@@ -545,7 +548,9 @@ export default function CajaPage() {
         <div className="flex justify-between items-start mb-4">
           <div>
             <span className="text-xs font-bold text-zinc-500 uppercase tracking-widest">ORDEN #{order.id}</span>
-            <h2 className="text-2xl font-black text-white mt-0.5">Mesa {order.table_number}</h2>
+            <h2 className="text-2xl font-black text-white mt-0.5">
+              {etiquetaMesa(order.table_number, order.customer_name)}
+            </h2>
           </div>
           <span className={`px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wider ${
             isReady
@@ -776,7 +781,7 @@ export default function CajaPage() {
                 {payments.map((p) => (
                   <tr key={p.id} className="hover:bg-white/5 transition-colors">
                     <td className="py-4 px-4 font-bold text-zinc-300">#{p.id} (Ord #{p.order_id})</td>
-                    <td className="py-4 px-4 font-bold text-white">Mesa {p.table_number}</td>
+                    <td className="py-4 px-4 font-bold text-white">{etiquetaMesa(p.table_number, p.customer_name)}</td>
                     <td className="py-4 px-4">
                       <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-zinc-800 text-xs font-semibold border border-white/5 text-zinc-200">
                         {p.payment_method === "Efectivo" && <DollarSign className="w-3.5 h-3.5 text-emerald-400" />}
@@ -818,7 +823,7 @@ export default function CajaPage() {
               <div className="p-4 sm:p-6 border-b border-white/10 flex justify-between items-start gap-3 bg-zinc-950/50">
                 <div className="min-w-0">
                   <h3 className="text-lg sm:text-xl font-bold flex flex-wrap items-center gap-2">
-                    Cobrar Mesa {selectedOrder.table_number}
+                    Cobrar {etiquetaMesa(selectedOrder.table_number, selectedOrder.customer_name)}
                     <span className="text-xs px-2.5 py-1 rounded-full bg-primary/20 text-primary border border-primary/30">
                       Orden #{selectedOrder.id}
                     </span>

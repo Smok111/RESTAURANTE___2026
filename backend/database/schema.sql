@@ -39,6 +39,7 @@ CREATE TABLE IF NOT EXISTS orders (
     customer_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
     waiter_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
     table_number INTEGER,
+    customer_name VARCHAR(100),
     status VARCHAR(50) DEFAULT 'Pendiente',
     total_amount NUMERIC(10, 2) DEFAULT 0.00,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP

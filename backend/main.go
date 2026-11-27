@@ -242,9 +242,10 @@ type OrderItem struct {
 }
 
 type OrderRequest struct {
-	TableNumber int         `json:"table_number" validate:"required,gt=0"`
-	WaiterID    interface{} `json:"waiter_id"`
-	Items       []OrderItem `json:"items" validate:"required,min=1,dive"`
+	TableNumber  int         `json:"table_number" validate:"gte=0"`
+	CustomerName string      `json:"customer_name" validate:"max=100"`
+	WaiterID     interface{} `json:"waiter_id"`
+	Items        []OrderItem `json:"items" validate:"required,min=1,dive"`
 }
 
 func createOrder(c *fiber.Ctx) error {
@@ -301,13 +302,14 @@ func createOrder(c *fiber.Ctx) error {
 		})
 	}
 
+	customerName := strings.TrimSpace(req.CustomerName)
 	var orderId int64
 	if waiterId > 0 {
-		err = tx.QueryRow("INSERT INTO orders (table_number, waiter_id, status, total_amount) VALUES ($1, $2, 'Pendiente', $3) RETURNING id",
-			req.TableNumber, waiterId, totalAmount).Scan(&orderId)
+		err = tx.QueryRow("INSERT INTO orders (table_number, customer_name, waiter_id, status, total_amount) VALUES ($1, $2, $3, 'Pendiente', $4) RETURNING id",
+			req.TableNumber, customerName, waiterId, totalAmount).Scan(&orderId)
 	} else {
-		err = tx.QueryRow("INSERT INTO orders (table_number, status, total_amount) VALUES ($1, 'Pendiente', $2) RETURNING id",
-			req.TableNumber, totalAmount).Scan(&orderId)
+		err = tx.QueryRow("INSERT INTO orders (table_number, customer_name, status, total_amount) VALUES ($1, $2, 'Pendiente', $3) RETURNING id",
+			req.TableNumber, customerName, totalAmount).Scan(&orderId)
 	}
 	if err != nil {
 		tx.Rollback()
@@ -454,7 +456,7 @@ func registerUser(c *fiber.Ctx) error {
 
 func getOrders(c *fiber.Ctx) error {
 	rows, err := database.DB.Query(`
-		SELECT o.id, o.table_number, o.status, o.total_amount::float8, o.created_at, COALESCE(u.name, 'Mesero de Sala') 
+		SELECT o.id, o.table_number, COALESCE(o.customer_name, ''), o.status, o.total_amount::float8, o.created_at, COALESCE(u.name, 'Mesero de Sala') 
 		FROM orders o 
 		LEFT JOIN users u ON o.waiter_id = u.id 
 		ORDER BY o.created_at DESC`)
@@ -466,20 +468,21 @@ func getOrders(c *fiber.Ctx) error {
 	var orders []fiber.Map
 	for rows.Next() {
 		var id, tableNumber int
-		var status, createdAt, waiterName string
+		var customerName, status, createdAt, waiterName string
 		var totalAmount float64
 
-		if err := rows.Scan(&id, &tableNumber, &status, &totalAmount, &createdAt, &waiterName); err != nil {
+		if err := rows.Scan(&id, &tableNumber, &customerName, &status, &totalAmount, &createdAt, &waiterName); err != nil {
 			continue
 		}
 
 		orders = append(orders, fiber.Map{
-			"id":           id,
-			"table_number": tableNumber,
-			"status":       status,
-			"total_amount": totalAmount,
-			"created_at":   createdAt,
-			"waiter_name":  waiterName,
+			"id":            id,
+			"table_number":  tableNumber,
+			"customer_name": customerName,
+			"status":        status,
+			"total_amount":  totalAmount,
+			"created_at":    createdAt,
+			"waiter_name":   waiterName,
 		})
 	}
 
@@ -572,7 +575,7 @@ func deleteUser(c *fiber.Ctx) error {
 
 func getKitchenOrders(c *fiber.Ctx) error {
 	rows, err := database.DB.Query(`
-		SELECT o.id, o.table_number, o.status, o.created_at, COALESCE(u.name, 'Mesero de Sala') 
+		SELECT o.id, o.table_number, COALESCE(o.customer_name, ''), o.status, o.created_at, COALESCE(u.name, 'Mesero de Sala') 
 		FROM orders o 
 		LEFT JOIN users u ON o.waiter_id = u.id 
 		WHERE o.status IN ('Pendiente', 'Preparando') 
@@ -585,9 +588,9 @@ func getKitchenOrders(c *fiber.Ctx) error {
 	var orders []fiber.Map
 	for rows.Next() {
 		var id, tableNumber int
-		var status, createdAt, waiterName string
+		var customerName, status, createdAt, waiterName string
 
-		if err := rows.Scan(&id, &tableNumber, &status, &createdAt, &waiterName); err != nil {
+		if err := rows.Scan(&id, &tableNumber, &customerName, &status, &createdAt, &waiterName); err != nil {
 			continue
 		}
 
@@ -623,12 +626,13 @@ func getKitchenOrders(c *fiber.Ctx) error {
 		}
 
 		orders = append(orders, fiber.Map{
-			"id":           id,
-			"table_number": tableNumber,
-			"status":       status,
-			"created_at":   createdAt,
-			"waiter_name":  waiterName,
-			"items":        items,
+			"id":            id,
+			"table_number":  tableNumber,
+			"customer_name": customerName,
+			"status":        status,
+			"created_at":    createdAt,
+			"waiter_name":   waiterName,
+			"items":         items,
 		})
 	}
 
@@ -807,10 +811,10 @@ func getOrderById(c *fiber.Ctx) error {
 	idStr := c.Params("id")
 	orderId, _ := strconv.Atoi(idStr)
 	var tableNumber int
-	var status, createdAt string
+	var customerName, status, createdAt string
 	var totalAmount float64
 
-	err := database.DB.QueryRow("SELECT id, table_number, status, total_amount::float8, created_at FROM orders WHERE id = $1", orderId).Scan(&orderId, &tableNumber, &status, &totalAmount, &createdAt)
+	err := database.DB.QueryRow("SELECT id, table_number, COALESCE(customer_name, ''), status, total_amount::float8, created_at FROM orders WHERE id = $1", orderId).Scan(&orderId, &tableNumber, &customerName, &status, &totalAmount, &createdAt)
 	if err != nil {
 		return c.Status(404).JSON(fiber.Map{"error": "Orden no encontrada"})
 	}
@@ -849,12 +853,13 @@ func getOrderById(c *fiber.Ctx) error {
 	}
 
 	return c.JSON(fiber.Map{
-		"id":           orderId,
-		"table_number": tableNumber,
-		"status":       status,
-		"total_amount": totalAmount,
-		"created_at":   createdAt,
-		"items":        items,
+		"id":            orderId,
+		"table_number":  tableNumber,
+		"customer_name": customerName,
+		"status":        status,
+		"total_amount":  totalAmount,
+		"created_at":    createdAt,
+		"items":         items,
 	})
 }
 
@@ -1001,7 +1006,7 @@ func createPayment(c *fiber.Ctx) error {
 
 func getPayments(c *fiber.Ctx) error {
 	rows, err := database.DB.Query(`
-		SELECT p.id, p.order_id, p.payment_method, p.amount::float8, p.status, p.created_at, o.table_number 
+		SELECT p.id, p.order_id, p.payment_method, p.amount::float8, p.status, p.created_at, o.table_number, COALESCE(o.customer_name, '') 
 		FROM payments p
 		JOIN orders o ON p.order_id = o.id
 		ORDER BY p.created_at DESC LIMIT 50`)
@@ -1013,13 +1018,14 @@ func getPayments(c *fiber.Ctx) error {
 	var payments []fiber.Map
 	for rows.Next() {
 		var id, orderId, tableNumber int
-		var paymentMethod, status, createdAt string
+		var paymentMethod, status, createdAt, customerName string
 		var amount float64
-		if err := rows.Scan(&id, &orderId, &paymentMethod, &amount, &status, &createdAt, &tableNumber); err == nil {
+		if err := rows.Scan(&id, &orderId, &paymentMethod, &amount, &status, &createdAt, &tableNumber, &customerName); err == nil {
 			payments = append(payments, fiber.Map{
 				"id":             id,
 				"order_id":       orderId,
 				"table_number":   tableNumber,
+				"customer_name":  customerName,
 				"payment_method": paymentMethod,
 				"amount":         amount,
 				"status":         status,
