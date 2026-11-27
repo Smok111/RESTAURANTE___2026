@@ -16,6 +16,7 @@ import {
   playAlertSound,
   registerAudioUnlockListener,
   requestNotificationPermission,
+  subscribeAudioUnlocked,
   triggerStaffAlert,
   unlockAudio,
   vibrateDevice,
@@ -93,6 +94,7 @@ export default function Cocina() {
   const knownOrderIds = useRef<Set<number>>(new Set());
   const isFirstLoad = useRef(true);
   const soundEnabledRef = useRef(true);
+  const [audioReady, setAudioReady] = useState(false);
   const [notifPerm, setNotifPerm] = useState<NotificationPermState>("default");
 
   useEffect(() => {
@@ -101,8 +103,21 @@ export default function Cocina() {
 
   useEffect(() => {
     setNotifPerm(getNotificationPermission());
-    return registerAudioUnlockListener();
+    const unsubAudio = subscribeAudioUnlocked(setAudioReady);
+    const unsubListeners = registerAudioUnlockListener();
+    return () => {
+      unsubAudio();
+      unsubListeners();
+    };
   }, []);
+
+  const handleActivateAndTestAudio = async () => {
+    await unlockAudio();
+    soundEnabledRef.current = true;
+    setSoundEnabled(true);
+    await playAlertSound("kitchen");
+    vibrateDevice([300, 120, 300]);
+  };
 
   useEffect(() => {
     const stored = localStorage.getItem("user");
@@ -388,6 +403,10 @@ export default function Cocina() {
             {/* Botón de Sonido y Vibración */}
             <button
               onClick={() => {
+                if (soundEnabled && !audioReady) {
+                  void handleActivateAndTestAudio();
+                  return;
+                }
                 void unlockAudio();
                 const next = !soundEnabled;
                 soundEnabledRef.current = next;
@@ -404,6 +423,17 @@ export default function Cocina() {
               {soundEnabled ? <Volume2 className="w-4 h-4" /> : <VolumeX className="w-4 h-4" />}
               <span className="hidden sm:inline">{soundEnabled ? "Sonido + Vib." : "Silenciado"}</span>
             </button>
+
+            {soundEnabled && (
+              <button
+                type="button"
+                onClick={() => void handleActivateAndTestAudio()}
+                className="px-2.5 py-2 rounded-xl text-xs font-bold bg-zinc-800 hover:bg-zinc-700 text-amber-300 border border-white/10 transition cursor-pointer"
+                title="Probar campana y vibración ahora"
+              >
+                Probar 🔔
+              </button>
+            )}
 
             {user && (
               <div className="flex items-center gap-2 px-3.5 py-2 bg-zinc-800/80 rounded-xl border border-white/5 text-xs">
@@ -435,6 +465,24 @@ export default function Cocina() {
       </div>
 
       <div className="max-w-7xl mx-auto px-4 sm:px-6 py-6 sm:py-8">
+        {soundEnabled && !audioReady && (
+          <button
+            type="button"
+            onClick={() => void handleActivateAndTestAudio()}
+            className="w-full mb-5 p-3.5 rounded-2xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 text-amber-200 text-xs font-bold flex items-center justify-between gap-3 text-left transition cursor-pointer"
+          >
+            <span className="flex items-center gap-2.5">
+              <Volume2 className="w-4 h-4 text-amber-400 shrink-0" />
+              <span>
+                <strong>Toca aquí para activar la campanita en este celular</strong>{" "}
+                <span className="text-amber-300/80 font-normal">(en iPhone quita el silencio lateral)</span>
+              </span>
+            </span>
+            <span className="px-2.5 py-1 rounded-lg bg-amber-500 text-zinc-950 font-black text-[11px] shrink-0">
+              Activar
+            </span>
+          </button>
+        )}
         {loading && orders.length === 0 ? (
           <div className="flex justify-center py-20">
             <div className="w-12 h-12 rounded-full border-4 border-primary/20 border-t-primary animate-spin" />

@@ -16,6 +16,7 @@ import {
   playAlertSound,
   registerAudioUnlockListener,
   requestNotificationPermission,
+  subscribeAudioUnlocked,
   triggerStaffAlert,
   unlockAudio,
   vibrateDevice,
@@ -114,6 +115,7 @@ function PedidosContent() {
   // Alertas de sonido, vibración y notificaciones del mesero
   const [soundEnabled, setSoundEnabled] = useState(true);
   const soundEnabledRef = useRef(true);
+  const [audioReady, setAudioReady] = useState(false);
   const [notifPerm, setNotifPerm] = useState<NotificationPermState>("default");
   const [readyAlertBanner, setReadyAlertBanner] = useState<string | null>(null);
   const knownReadyIdsRef = useRef<Set<number>>(new Set());
@@ -201,8 +203,21 @@ function PedidosContent() {
 
   useEffect(() => {
     setNotifPerm(getNotificationPermission());
-    return registerAudioUnlockListener();
+    const unsubAudio = subscribeAudioUnlocked(setAudioReady);
+    const unsubListeners = registerAudioUnlockListener();
+    return () => {
+      unsubAudio();
+      unsubListeners();
+    };
   }, []);
+
+  const handleActivateAndTestAudio = async () => {
+    await unlockAudio();
+    soundEnabledRef.current = true;
+    setSoundEnabled(true);
+    await playAlertSound("waiter");
+    vibrateDevice([250, 100, 250]);
+  };
 
   const handleEnableWaiterNotifications = async () => {
     await unlockAudio();
@@ -687,6 +702,10 @@ function PedidosContent() {
             <button
               type="button"
               onClick={() => {
+                if (soundEnabled && !audioReady) {
+                  void handleActivateAndTestAudio();
+                  return;
+                }
                 void unlockAudio();
                 const next = !soundEnabled;
                 soundEnabledRef.current = next;
@@ -703,6 +722,17 @@ function PedidosContent() {
               {soundEnabled ? <Volume2 className="w-4 h-4" /> : <VolumeX className="w-4 h-4" />}
               <span className="hidden md:inline">{soundEnabled ? "Sonido + Vib." : "Silenciado"}</span>
             </button>
+
+            {soundEnabled && (
+              <button
+                type="button"
+                onClick={() => void handleActivateAndTestAudio()}
+                className="px-2.5 py-2 rounded-xl text-xs font-bold bg-zinc-800 hover:bg-zinc-700 text-amber-300 border border-white/10 transition cursor-pointer"
+                title="Probar sonido y vibración ahora"
+              >
+                Probar 🔔
+              </button>
+            )}
 
             {user && (
               <div className="flex items-center gap-2 px-3.5 py-2 bg-zinc-800/80 rounded-xl border border-white/5 text-xs">
@@ -739,6 +769,26 @@ function PedidosContent() {
       </div>
 
       <div className="max-w-7xl mx-auto px-4 sm:px-6 pt-6">
+
+        {/* Aviso de 1 toque para desbloquear audio en iPhone / Android */}
+        {soundEnabled && !audioReady && (
+          <button
+            type="button"
+            onClick={() => void handleActivateAndTestAudio()}
+            className="w-full mb-5 p-3.5 rounded-2xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 text-amber-200 text-xs font-bold flex items-center justify-between gap-3 text-left transition cursor-pointer"
+          >
+            <span className="flex items-center gap-2.5">
+              <Volume2 className="w-4 h-4 text-amber-400 shrink-0" />
+              <span>
+                <strong>Toca aquí para activar el sonido en tu celular</strong>{" "}
+                <span className="text-amber-300/80 font-normal">(en iPhone asegúrate de quitar el botón lateral de silencio)</span>
+              </span>
+            </span>
+            <span className="px-2.5 py-1 rounded-lg bg-amber-500 text-zinc-950 font-black text-[11px] shrink-0">
+              Activar
+            </span>
+          </button>
+        )}
 
         {/* COMUNICACIÓN COCINERO -> MESERO: Alerta de Platos Listos */}
         {readyOrders.length > 0 && (
