@@ -738,7 +738,7 @@ func createMenuItem(c *fiber.Ctx) error {
 	if errs := validation.ValidateStruct(&req); errs != nil {
 		return c.Status(400).JSON(fiber.Map{"error": "Datos inválidos", "details": errs})
 	}
-	includesEntrada := req.CategoryID != 2 && req.CategoryID != 7
+	includesEntrada := req.CategoryID != 2 && req.CategoryID != 7 && req.CategoryID != 8 && req.CategoryID != 9
 	if req.IncludesEntrada != nil {
 		includesEntrada = *req.IncludesEntrada
 	}

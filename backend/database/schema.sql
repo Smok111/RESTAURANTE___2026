@@ -149,7 +149,9 @@ INSERT OR IGNORE INTO categories (id, name) VALUES
 (4, 'Pollos y Carnes'),
 (5, 'Chaufas'),
 (6, 'Parrillas'),
-(7, 'Bebidas');
+(7, 'Bebidas'),
+(8, 'Menú de Noche (Alitas)'),
+(9, 'Desayunos y Sándwiches');
 
 -- Platos de Sabor Chugurano
 INSERT OR IGNORE INTO menu_items (id, category_id, name, description, price, image_url, is_available) VALUES 
@@ -203,6 +205,27 @@ INSERT OR IGNORE INTO menu_items (id, category_id, name, description, price, ima
 (48, 7, 'Agua San Mateo Con Gas (600 ml)', 'Agua mineral de manantial San Mateo con gas (botella personal).', 4.00, '/images/agua_con_gas.svg', 1),
 (49, 7, 'Agua Mineral Socosani (500 ml)', 'Agua mineral natural gasificada Socosani bien helada.', 4.00, '/images/agua_con_gas.svg', 1),
 (50, 7, 'Inca Kola Gordita (625 ml)', 'Clásica botella de vidrio Inca Kola Gordita bien helada de 625 ml.', 6.00, '/images/gaseosa_refresco.jpg', 1);
+
+INSERT OR IGNORE INTO menu_items (id, category_id, name, description, price, image_url, is_available, includes_entrada) VALUES
+(51, 7, 'Jugo de Papaya', 'Jugo natural recién licuado de papaya fresca (ideal para desayuno o acompañar tus comidas).', 6.00, '/images/jugos_naturales.svg', 1, 0),
+(52, 7, 'Jugo de Piña', 'Refrescante jugo natural de piña golden recién preparado.', 6.00, '/images/jugos_naturales.svg', 1, 0),
+(53, 7, 'Jugo Surtido', 'Clásico jugo surtido de frutas frescas de estación recién licuado.', 7.00, '/images/jugos_naturales.svg', 1, 0),
+(54, 7, 'Jugo Especial', 'Nutritivo jugo especial con frutas selectas, leche, huevo y toque de algarrobina o miel.', 9.00, '/images/jugos_naturales.svg', 1, 0),
+(55, 7, 'Jugo de Fresa c/ Leche', 'Cremoso jugo natural de fresas frescas licuadas con leche.', 8.00, '/images/jugos_naturales.svg', 1, 0),
+(56, 7, 'Jugo de Naranja Natural', 'Jugo puro de naranja recién exprimido al instante.', 7.00, '/images/jugos_naturales.svg', 1, 0),
+(57, 8, 'Alitas BBQ', 'Porción nocturna de alitas crocantes bañadas en salsa barbacoa ahumada, con papas fritas y cremas.', 16.00, '/images/alitas_noche.svg', 1, 0),
+(58, 8, 'Alitas a la Maracuyá', 'Crujientes alitas de noche glaseadas en salsa dulce-cítrica de maracuyá, con papas fritas.', 17.00, '/images/alitas_noche.svg', 1, 0),
+(59, 8, 'Alitas Picantes', 'Alitas nocturnas bañadas en salsa picante de la casa, acompañadas de papas fritas y cremas.', 16.00, '/images/alitas_noche.svg', 1, 0),
+(60, 8, 'Alitas Broster (Noche)', 'Porción nocturna de alitas estilo broaster / broster súper crocantes con papas fritas y cremas.', 15.00, '/images/pavita_dorada.jpg', 1, 0),
+(61, 9, 'Desayuno Lomo al Jugo', 'Jugoso lomo fino saltado al jugo para desayuno, servido con pan crocante o arroz caliente y café/infusión.', 16.00, '/images/lomo_saltado.png', 1, 0),
+(62, 9, 'Desayuno Pescado Frito', 'Filete de pescado frito crocante para desayuno, acompañado de pan francés o camote, zarza y café/infusión.', 14.00, '/images/pescado_frito.jpg', 1, 0),
+(63, 9, 'Desayuno Americano / Chugurano', 'Huevos al gusto, jamón o salchicha dorada, pan francés crocante y café o infusión caliente.', 12.00, '/images/costilla_dorada.jpg', 1, 0),
+(64, 9, 'Sándwich de Pollo Deshilachado', 'Pan crocante relleno con tierno pollo deshilachado, apio, lechuga y mayonesa casera.', 8.00, '/images/sandwich_desayuno.svg', 1, 0),
+(65, 9, 'Sándwich de Chicharrón', 'Tradicional pan con chicharrón de cerdo dorado, láminas de camote frito y zarza criolla.', 12.00, '/images/sandwich_desayuno.svg', 1, 0),
+(66, 9, 'Sándwich de Lomo al Jugo', 'Pan francés o ciabatta crocante relleno con lomo fino al jugo, cebolla y tomate.', 14.00, '/images/sandwich_desayuno.svg', 1, 0),
+(67, 9, 'Sándwich Mixto (Jamón y Queso)', 'Pan tostado caliente con jamón inglés y queso edam fundido.', 6.00, '/images/sandwich_desayuno.svg', 1, 0),
+(68, 9, 'Sándwich Triple Clásico', 'Clásico sándwich triple con palta fresca, tomate y huevo duro.', 7.00, '/images/sandwich_desayuno.svg', 1, 0),
+(69, 9, 'Café Pasado / c/ Leche', 'Taza de café peruano recién pasado (negro o con leche) e infusiones calientes.', 4.00, '/images/sandwich_desayuno.svg', 1, 0);
 
 -- Usuarios de Sabor Chugurano
 -- El backend reemplaza este marcador por una contraseña aleatoria fuerte al iniciar.

@@ -13,6 +13,7 @@ import {
   compressImageFile,
   GALERIA_PLATOS_CASA,
   coincideBusqueda,
+  categoriaIncluyeEntradaPorDefecto,
 } from "@/lib/menuDiario";
 
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -461,7 +462,7 @@ export default function Dashboard() {
       category_id: dish.category_id,
       image_url: dish.image_url || "",
       is_available: dish.is_available,
-      includes_entrada: dish.includes_entrada ?? (dish.category_id !== 2 && dish.category_id !== 7),
+      includes_entrada: dish.includes_entrada ?? categoriaIncluyeEntradaPorDefecto(dish.category_id),
     });
     setShowAddDish(true);
     // Lleva al formulario para no tener que subir manualmente hasta arriba
@@ -1227,7 +1228,7 @@ export default function Dashboard() {
                             setDishForm({
                               ...dishForm,
                               category_id: catId,
-                              includes_entrada: editingDish ? dishForm.includes_entrada : (catId !== 2 && catId !== 7),
+                              includes_entrada: editingDish ? dishForm.includes_entrada : categoriaIncluyeEntradaPorDefecto(catId),
                             });
                           }}
                           className="w-full bg-zinc-950 border border-white/10 rounded-xl px-4 py-2.5 text-sm text-white focus:outline-none focus:border-primary"
@@ -1503,7 +1504,7 @@ export default function Dashboard() {
                               <span className="px-2.5 py-1 bg-zinc-800 rounded-lg text-xs font-medium border border-white/5 inline-block">
                                 {cat}
                               </span>
-                              {(dish.includes_entrada ?? (dish.category_id !== 2 && dish.category_id !== 7)) && (
+                              {(dish.includes_entrada ?? categoriaIncluyeEntradaPorDefecto(dish.category_id)) && (
                                 <span className="ml-1.5 px-2 py-0.5 bg-amber-500/15 text-amber-300 border border-amber-500/25 rounded-md text-[10px] font-bold">
                                   Inc. Entrada
                                 </span>

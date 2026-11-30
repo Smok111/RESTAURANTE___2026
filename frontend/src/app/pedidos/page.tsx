@@ -11,6 +11,7 @@ import {
   etiquetaMesa,
   ordenarPlatosCarta,
   resolveDishImageUrl,
+  categoriaIncluyeEntradaPorDefecto,
 } from "@/lib/menuDiario";
 import {
   NotificationPermState,
@@ -151,7 +152,9 @@ function PedidosContent() {
     { id: 4, name: "Pollos y Carnes" },
     { id: 5, name: "Chaufas" },
     { id: 6, name: "Parrillas" },
-    { id: 7, name: "Bebidas" }
+    { id: 7, name: "Bebidas" },
+    { id: 8, name: "Menú de Noche (Alitas)" },
+    { id: 9, name: "Desayunos y Sándwiches" }
   ]);
 
   // Modal para seleccionar la Entrada incluida (Menú del Día y Platos a la Carta)
@@ -412,7 +415,7 @@ function PedidosContent() {
   };
 
   const dishIncludesEntrada = (item: MenuItem): boolean =>
-    item.includes_entrada ?? (item.category_id !== 2 && item.category_id !== 7);
+    item.includes_entrada ?? categoriaIncluyeEntradaPorDefecto(item.category_id);
 
   const openEntradaModalFor = (item: MenuItem) => {
     const primeraDisponible =

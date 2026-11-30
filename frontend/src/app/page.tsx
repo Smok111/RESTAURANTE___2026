@@ -9,6 +9,7 @@ import {
   combinarMenuHoyConCarta,
   coincideBusqueda,
   resolveDishImageUrl,
+  categoriaIncluyeEntradaPorDefecto,
 } from "@/lib/menuDiario";
 
 import { motion, AnimatePresence } from "framer-motion";
@@ -62,7 +63,9 @@ const DEFAULT_CATEGORIES: Category[] = [
   { id: 4, name: "Pollos y Carnes" },
   { id: 5, name: "Chaufas" },
   { id: 6, name: "Parrillas" },
-  { id: 7, name: "Bebidas" }
+  { id: 7, name: "Bebidas" },
+  { id: 8, name: "Menú de Noche (Alitas)" },
+  { id: 9, name: "Desayunos y Sándwiches" }
 ];
 
 const DEFAULT_ENTRADAS: EntradaDetalle[] = [
@@ -795,7 +798,7 @@ export default function Home() {
                 ];
                 const img = resolveDishImageUrl(item.image_url) || defaultImgs[i % defaultImgs.length];
                 const isMenuDia = item.category_id === 1;
-                const llevaEntrada = item.includes_entrada ?? (item.category_id !== 2 && item.category_id !== 7);
+                const llevaEntrada = item.includes_entrada ?? categoriaIncluyeEntradaPorDefecto(item.category_id);
 
                 return (
                   <motion.div 

@@ -127,6 +127,10 @@ export function ordenarPlatosCarta<T extends { id: number; name: string; categor
   });
 }
 
+export function categoriaIncluyeEntradaPorDefecto(categoryId?: number): boolean {
+  return categoryId !== 2 && categoryId !== 7 && categoryId !== 8 && categoryId !== 9;
+}
+
 export function resolveDishImageUrl(url?: string): string {
   const clean = (url || "").trim();
   if (!clean) return "";
@@ -160,6 +164,9 @@ export const GALERIA_PLATOS_CASA: { label: string; url: string }[] = [
   { label: "Gaseosa / Refresco", url: "/images/gaseosa_refresco.jpg" },
   { label: "Agua Sin Gas", url: "/images/agua_sin_gas.svg" },
   { label: "Agua Con Gas", url: "/images/agua_con_gas.svg" },
+  { label: "Jugos Naturales", url: "/images/jugos_naturales.svg" },
+  { label: "Alitas de Noche", url: "/images/alitas_noche.svg" },
+  { label: "Sándwiches / Desayuno", url: "/images/sandwich_desayuno.svg" },
 ];
 
 export async function compressImageFile(

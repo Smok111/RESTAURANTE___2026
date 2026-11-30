@@ -181,7 +181,9 @@ INSERT INTO categories (id, name) VALUES
 (4, 'Pollos y Carnes'),
 (5, 'Chaufas'),
 (6, 'Parrillas'),
-(7, 'Bebidas')
+(7, 'Bebidas'),
+(8, 'Menú de Noche (Alitas)'),
+(9, 'Desayunos y Sándwiches')
 ON CONFLICT (id) DO NOTHING;
 
 -- Platos de Sabor Chugurano
@@ -252,35 +254,60 @@ FROM (VALUES
 WHERE m.id = v.id
   AND (m.image_url IS NULL OR m.image_url = '' OR m.image_url = v.old_url);
 
--- Sincronizar secuencia antes de agregar bebidas sin colisión de IDs personalizados
+-- Sincronizar secuencia antes de agregar productos sin colisión de IDs personalizados
 SELECT setval(pg_get_serial_sequence('menu_items', 'id'), COALESCE((SELECT MAX(id) FROM menu_items), 1));
 
--- Bebidas familiares (1L, 1.5L, 2L, 3L) y aguas habituales en Perú (idempotente por nombre)
-INSERT INTO menu_items (category_id, name, description, price, image_url, is_available)
-SELECT v.category_id, v.name, v.description, v.price, v.image_url, TRUE
+-- Bebidas familiares (1L..3L), aguas peruanas, jugos, menú de noches (alitas) y desayunos/sándwiches
+INSERT INTO menu_items (category_id, name, description, price, image_url, is_available, includes_entrada)
+SELECT v.category_id, v.name, v.description, v.price, v.image_url, TRUE, v.includes_entrada
 FROM (VALUES
-  (7, 'Inca Kola Gordita (625 ml)', 'Clásica botella de vidrio Inca Kola Gordita bien helada de 625 ml.', 6.00, '/images/gaseosa_refresco.jpg'),
-  (7, 'Inca Kola 1 Litro', 'Botella de Inca Kola helada de 1 Litro, ideal para compartir en mesa.', 8.00, '/images/gaseosa_refresco.jpg'),
-  (7, 'Inca Kola 1.5 Litros', 'Botella de Inca Kola helada de 1.5 Litros (litro y medio).', 10.00, '/images/gaseosa_refresco.jpg'),
-  (7, 'Inca Kola 2 Litros', 'Botella familiar de Inca Kola helada de 2 Litros.', 13.00, '/images/gaseosa_refresco.jpg'),
-  (7, 'Inca Kola 3 Litros', 'Botella súper familiar de Inca Kola helada de 3 Litros.', 16.00, '/images/gaseosa_refresco.jpg'),
-  (7, 'Coca-Cola 1 Litro', 'Botella de Coca-Cola helada de 1 Litro, ideal para compartir en mesa.', 8.00, '/images/gaseosa_refresco.jpg'),
-  (7, 'Coca-Cola 1.5 Litros', 'Botella de Coca-Cola helada de 1.5 Litros (litro y medio).', 10.00, '/images/gaseosa_refresco.jpg'),
-  (7, 'Coca-Cola 2 Litros', 'Botella familiar de Coca-Cola helada de 2 Litros.', 13.00, '/images/gaseosa_refresco.jpg'),
-  (7, 'Coca-Cola 3 Litros', 'Botella súper familiar de Coca-Cola helada de 3 Litros.', 16.00, '/images/gaseosa_refresco.jpg'),
-  (7, 'Agua San Luis Sin Gas (625 ml)', 'Agua mineral San Luis sin gas helada o al tiempo (botella personal).', 3.00, '/images/agua_sin_gas.svg'),
-  (7, 'Agua San Luis Con Gas (625 ml)', 'Agua mineral San Luis con gas bien helada (botella personal).', 3.50, '/images/agua_con_gas.svg'),
-  (7, 'Agua San Luis 2.5 Litros', 'Botella familiar de agua San Luis sin gas de 2.5 Litros.', 7.00, '/images/agua_sin_gas.svg'),
-  (7, 'Agua Cielo Sin Gas (625 ml)', 'Agua Cielo sin gas helada o al tiempo (botella personal).', 3.00, '/images/agua_sin_gas.svg'),
-  (7, 'Agua Cielo Con Gas (625 ml)', 'Agua Cielo con gas bien helada (botella personal).', 3.50, '/images/agua_con_gas.svg'),
-  (7, 'Agua Cielo 1 Litro', 'Botella de agua Cielo sin gas de 1 Litro.', 4.50, '/images/agua_sin_gas.svg'),
-  (7, 'Agua San Mateo Sin Gas (600 ml)', 'Agua mineral de manantial San Mateo sin gas (botella personal).', 3.50, '/images/agua_sin_gas.svg'),
-  (7, 'Agua San Mateo Con Gas (600 ml)', 'Agua mineral de manantial San Mateo con gas (botella personal).', 4.00, '/images/agua_con_gas.svg'),
-  (7, 'Agua Mineral Socosani (500 ml)', 'Agua mineral natural gasificada Socosani bien helada.', 4.00, '/images/agua_con_gas.svg')
-) AS v(category_id, name, description, price, image_url)
+  (7, 'Inca Kola Gordita (625 ml)', 'Clásica botella de vidrio Inca Kola Gordita bien helada de 625 ml.', 6.00, '/images/gaseosa_refresco.jpg', FALSE),
+  (7, 'Inca Kola 1 Litro', 'Botella de Inca Kola helada de 1 Litro, ideal para compartir en mesa.', 8.00, '/images/gaseosa_refresco.jpg', FALSE),
+  (7, 'Inca Kola 1.5 Litros', 'Botella de Inca Kola helada de 1.5 Litros (litro y medio).', 10.00, '/images/gaseosa_refresco.jpg', FALSE),
+  (7, 'Inca Kola 2 Litros', 'Botella familiar de Inca Kola helada de 2 Litros.', 13.00, '/images/gaseosa_refresco.jpg', FALSE),
+  (7, 'Inca Kola 3 Litros', 'Botella súper familiar de Inca Kola helada de 3 Litros.', 16.00, '/images/gaseosa_refresco.jpg', FALSE),
+  (7, 'Coca-Cola 1 Litro', 'Botella de Coca-Cola helada de 1 Litro, ideal para compartir en mesa.', 8.00, '/images/gaseosa_refresco.jpg', FALSE),
+  (7, 'Coca-Cola 1.5 Litros', 'Botella de Coca-Cola helada de 1.5 Litros (litro y medio).', 10.00, '/images/gaseosa_refresco.jpg', FALSE),
+  (7, 'Coca-Cola 2 Litros', 'Botella familiar de Coca-Cola helada de 2 Litros.', 13.00, '/images/gaseosa_refresco.jpg', FALSE),
+  (7, 'Coca-Cola 3 Litros', 'Botella súper familiar de Coca-Cola helada de 3 Litros.', 16.00, '/images/gaseosa_refresco.jpg', FALSE),
+  (7, 'Agua San Luis Sin Gas (625 ml)', 'Agua mineral San Luis sin gas helada o al tiempo (botella personal).', 3.00, '/images/agua_sin_gas.svg', FALSE),
+  (7, 'Agua San Luis Con Gas (625 ml)', 'Agua mineral San Luis con gas bien helada (botella personal).', 3.50, '/images/agua_con_gas.svg', FALSE),
+  (7, 'Agua San Luis 2.5 Litros', 'Botella familiar de agua San Luis sin gas de 2.5 Litros.', 7.00, '/images/agua_sin_gas.svg', FALSE),
+  (7, 'Agua Cielo Sin Gas (625 ml)', 'Agua Cielo sin gas helada o al tiempo (botella personal).', 3.00, '/images/agua_sin_gas.svg', FALSE),
+  (7, 'Agua Cielo Con Gas (625 ml)', 'Agua Cielo con gas bien helada (botella personal).', 3.50, '/images/agua_con_gas.svg', FALSE),
+  (7, 'Agua Cielo 1 Litro', 'Botella de agua Cielo sin gas de 1 Litro.', 4.50, '/images/agua_sin_gas.svg', FALSE),
+  (7, 'Agua San Mateo Sin Gas (600 ml)', 'Agua mineral de manantial San Mateo sin gas (botella personal).', 3.50, '/images/agua_sin_gas.svg', FALSE),
+  (7, 'Agua San Mateo Con Gas (600 ml)', 'Agua mineral de manantial San Mateo con gas (botella personal).', 4.00, '/images/agua_con_gas.svg', FALSE),
+  (7, 'Agua Mineral Socosani (500 ml)', 'Agua mineral natural gasificada Socosani bien helada.', 4.00, '/images/agua_con_gas.svg', FALSE),
+  (7, 'Jugo de Papaya', 'Jugo natural recién licuado de papaya fresca (ideal para desayuno o acompañar tus comidas).', 6.00, '/images/jugos_naturales.svg', FALSE),
+  (7, 'Jugo de Piña', 'Refrescante jugo natural de piña golden recién preparado.', 6.00, '/images/jugos_naturales.svg', FALSE),
+  (7, 'Jugo Surtido', 'Clásico jugo surtido de frutas frescas de estación recién licuado.', 7.00, '/images/jugos_naturales.svg', FALSE),
+  (7, 'Jugo Especial', 'Nutritivo jugo especial con frutas selectas, leche, huevo y toque de algarrobina o miel.', 9.00, '/images/jugos_naturales.svg', FALSE),
+  (7, 'Jugo de Fresa c/ Leche', 'Cremoso jugo natural de fresas frescas licuadas con leche.', 8.00, '/images/jugos_naturales.svg', FALSE),
+  (7, 'Jugo de Naranja Natural', 'Jugo puro de naranja recién exprimido al instante.', 7.00, '/images/jugos_naturales.svg', FALSE),
+  (8, 'Alitas BBQ', 'Porción nocturna de alitas crocantes bañadas en salsa barbacoa ahumada, con papas fritas y cremas.', 16.00, '/images/alitas_noche.svg', FALSE),
+  (8, 'Alitas a la Maracuyá', 'Crujientes alitas de noche glaseadas en salsa dulce-cítrica de maracuyá, con papas fritas.', 17.00, '/images/alitas_noche.svg', FALSE),
+  (8, 'Alitas Picantes', 'Alitas nocturnas bañadas en salsa picante de la casa, acompañadas de papas fritas y cremas.', 16.00, '/images/alitas_noche.svg', FALSE),
+  (8, 'Alitas Broster (Noche)', 'Porción nocturna de alitas estilo broaster / broster súper crocantes con papas fritas y cremas.', 15.00, '/images/pavita_dorada.jpg', FALSE),
+  (9, 'Desayuno Lomo al Jugo', 'Jugoso lomo fino saltado al jugo para desayuno, servido con pan crocante o arroz caliente y café/infusión.', 16.00, '/images/lomo_saltado.png', FALSE),
+  (9, 'Desayuno Pescado Frito', 'Filete de pescado frito crocante para desayuno, acompañado de pan francés o camote, zarza y café/infusión.', 14.00, '/images/pescado_frito.jpg', FALSE),
+  (9, 'Desayuno Americano / Chugurano', 'Huevos al gusto, jamón o salchicha dorada, pan francés crocante y café o infusión caliente.', 12.00, '/images/costilla_dorada.jpg', FALSE),
+  (9, 'Sándwich de Pollo Deshilachado', 'Pan crocante relleno con tierno pollo deshilachado, apio, lechuga y mayonesa casera.', 8.00, '/images/sandwich_desayuno.svg', FALSE),
+  (9, 'Sándwich de Chicharrón', 'Tradicional pan con chicharrón de cerdo dorado, láminas de camote frito y zarza criolla.', 12.00, '/images/sandwich_desayuno.svg', FALSE),
+  (9, 'Sándwich de Lomo al Jugo', 'Pan francés o ciabatta crocante relleno con lomo fino al jugo, cebolla y tomate.', 14.00, '/images/sandwich_desayuno.svg', FALSE),
+  (9, 'Sándwich Mixto (Jamón y Queso)', 'Pan tostado caliente con jamón inglés y queso edam fundido.', 6.00, '/images/sandwich_desayuno.svg', FALSE),
+  (9, 'Sándwich Triple Clásico', 'Clásico sándwich triple con palta fresca, tomate y huevo duro.', 7.00, '/images/sandwich_desayuno.svg', FALSE),
+  (9, 'Café Pasado / c/ Leche', 'Taza de café peruano recién pasado (negro o con leche) e infusiones calientes.', 4.00, '/images/sandwich_desayuno.svg', FALSE)
+) AS v(category_id, name, description, price, image_url, includes_entrada)
 WHERE NOT EXISTS (
   SELECT 1 FROM menu_items m WHERE LOWER(m.name) = LOWER(v.name)
 );
+
+-- Garantizar que Entradas (2) y Bebidas (7) no soliciten entrada al tomar pedidos
+UPDATE menu_items
+SET includes_entrada = FALSE
+WHERE category_id IN (2, 7)
+  AND includes_entrada IS DISTINCT FROM FALSE;
 
 -- Usuarios de Sabor Chugurano
 -- La contraseña inicial es un marcador: el backend genera una contraseña
