@@ -252,6 +252,35 @@ FROM (VALUES
 WHERE m.id = v.id
   AND (m.image_url IS NULL OR m.image_url = '' OR m.image_url = v.old_url);
 
+-- Sincronizar secuencia antes de agregar bebidas sin colisión de IDs personalizados
+SELECT setval(pg_get_serial_sequence('menu_items', 'id'), COALESCE((SELECT MAX(id) FROM menu_items), 1));
+
+-- Bebidas familiares (1L, 1.5L, 2L, 3L) y aguas habituales en Perú (idempotente por nombre)
+INSERT INTO menu_items (category_id, name, description, price, image_url, is_available)
+SELECT v.category_id, v.name, v.description, v.price, v.image_url, TRUE
+FROM (VALUES
+  (7, 'Inca Kola 1 Litro', 'Botella de Inca Kola helada de 1 Litro, ideal para compartir en mesa.', 8.00, '/images/gaseosa_refresco.jpg'),
+  (7, 'Inca Kola 1.5 Litros', 'Botella de Inca Kola helada de 1.5 Litros (litro y medio).', 10.00, '/images/gaseosa_refresco.jpg'),
+  (7, 'Inca Kola 2 Litros', 'Botella familiar de Inca Kola helada de 2 Litros.', 13.00, '/images/gaseosa_refresco.jpg'),
+  (7, 'Inca Kola 3 Litros', 'Botella súper familiar de Inca Kola helada de 3 Litros.', 16.00, '/images/gaseosa_refresco.jpg'),
+  (7, 'Coca-Cola 1 Litro', 'Botella de Coca-Cola helada de 1 Litro, ideal para compartir en mesa.', 8.00, '/images/gaseosa_refresco.jpg'),
+  (7, 'Coca-Cola 1.5 Litros', 'Botella de Coca-Cola helada de 1.5 Litros (litro y medio).', 10.00, '/images/gaseosa_refresco.jpg'),
+  (7, 'Coca-Cola 2 Litros', 'Botella familiar de Coca-Cola helada de 2 Litros.', 13.00, '/images/gaseosa_refresco.jpg'),
+  (7, 'Coca-Cola 3 Litros', 'Botella súper familiar de Coca-Cola helada de 3 Litros.', 16.00, '/images/gaseosa_refresco.jpg'),
+  (7, 'Agua San Luis Sin Gas (625 ml)', 'Agua mineral San Luis sin gas helada o al tiempo (botella personal).', 3.00, '/images/agua_sin_gas.svg'),
+  (7, 'Agua San Luis Con Gas (625 ml)', 'Agua mineral San Luis con gas bien helada (botella personal).', 3.50, '/images/agua_con_gas.svg'),
+  (7, 'Agua San Luis 2.5 Litros', 'Botella familiar de agua San Luis sin gas de 2.5 Litros.', 7.00, '/images/agua_sin_gas.svg'),
+  (7, 'Agua Cielo Sin Gas (625 ml)', 'Agua Cielo sin gas helada o al tiempo (botella personal).', 3.00, '/images/agua_sin_gas.svg'),
+  (7, 'Agua Cielo Con Gas (625 ml)', 'Agua Cielo con gas bien helada (botella personal).', 3.50, '/images/agua_con_gas.svg'),
+  (7, 'Agua Cielo 1 Litro', 'Botella de agua Cielo sin gas de 1 Litro.', 4.50, '/images/agua_sin_gas.svg'),
+  (7, 'Agua San Mateo Sin Gas (600 ml)', 'Agua mineral de manantial San Mateo sin gas (botella personal).', 3.50, '/images/agua_sin_gas.svg'),
+  (7, 'Agua San Mateo Con Gas (600 ml)', 'Agua mineral de manantial San Mateo con gas (botella personal).', 4.00, '/images/agua_con_gas.svg'),
+  (7, 'Agua Mineral Socosani (500 ml)', 'Agua mineral natural gasificada Socosani bien helada.', 4.00, '/images/agua_con_gas.svg')
+) AS v(category_id, name, description, price, image_url)
+WHERE NOT EXISTS (
+  SELECT 1 FROM menu_items m WHERE LOWER(m.name) = LOWER(v.name)
+);
+
 -- Usuarios de Sabor Chugurano
 -- La contraseña inicial es un marcador: el backend genera una contraseña
 -- aleatoria fuerte en el primer arranque y la muestra en los logs de Render.

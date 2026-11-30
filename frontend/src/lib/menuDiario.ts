@@ -87,7 +87,9 @@ export function normalizarTextoBusqueda(texto: string): string {
     .normalize("NFD")
     .replace(/[\u0300-\u036f]/g, "")
     .replace(/['’`]/g, "")
+    .replace(/-/g, " ")
     .toLowerCase()
+    .replace(/\binka\b/g, "inca")
     .trim();
 }
 
@@ -156,6 +158,8 @@ export const GALERIA_PLATOS_CASA: { label: string; url: string }[] = [
   { label: "Parihuela", url: "/images/parihuela.png" },
   { label: "Chicha Morada", url: "/images/chicha_morada.png" },
   { label: "Gaseosa / Refresco", url: "/images/gaseosa_refresco.jpg" },
+  { label: "Agua Sin Gas", url: "/images/agua_sin_gas.svg" },
+  { label: "Agua Con Gas", url: "/images/agua_con_gas.svg" },
 ];
 
 export async function compressImageFile(

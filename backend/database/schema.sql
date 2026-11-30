@@ -184,7 +184,24 @@ INSERT OR IGNORE INTO menu_items (id, category_id, name, description, price, ima
 (29, 6, 'Parrilla Mixta', 'Generosa combinación a la brasa con carne de res, chuleta, chorizo y pollo, con papas y cremas.', 25.00, '/images/costilla_dorada.jpg', 1),
 (30, 6, 'Parrilla a lo Pobre', 'Carne a la parrilla montada con plátano frito dulce, dos huevos fritos a caballo, papas fritas y arroz.', 28.00, '/images/costilla_dorada.jpg', 1),
 (31, 7, 'Chicha Morada Tradicional (Jarra)', 'Bebida ancestral peruana a base de maíz morado, piña, manzana, canela, clavo de olor y limón fresco.', 8.00, '/images/chicha_morada.png', 1),
-(32, 7, 'Gaseosa / Refresco Personal', 'Bebida helada personal (Inca Kola / Coca Cola de 500ml).', 5.00, '/images/gaseosa_refresco.jpg', 1);
+(32, 7, 'Gaseosa / Refresco Personal', 'Bebida helada personal (Inca Kola / Coca Cola de 500ml).', 5.00, '/images/gaseosa_refresco.jpg', 1),
+(33, 7, 'Inca Kola 1 Litro', 'Botella de Inca Kola helada de 1 Litro, ideal para compartir en mesa.', 8.00, '/images/gaseosa_refresco.jpg', 1),
+(34, 7, 'Inca Kola 1.5 Litros', 'Botella de Inca Kola helada de 1.5 Litros (litro y medio).', 10.00, '/images/gaseosa_refresco.jpg', 1),
+(35, 7, 'Inca Kola 2 Litros', 'Botella familiar de Inca Kola helada de 2 Litros.', 13.00, '/images/gaseosa_refresco.jpg', 1),
+(36, 7, 'Inca Kola 3 Litros', 'Botella súper familiar de Inca Kola helada de 3 Litros.', 16.00, '/images/gaseosa_refresco.jpg', 1),
+(37, 7, 'Coca-Cola 1 Litro', 'Botella de Coca-Cola helada de 1 Litro, ideal para compartir en mesa.', 8.00, '/images/gaseosa_refresco.jpg', 1),
+(38, 7, 'Coca-Cola 1.5 Litros', 'Botella de Coca-Cola helada de 1.5 Litros (litro y medio).', 10.00, '/images/gaseosa_refresco.jpg', 1),
+(39, 7, 'Coca-Cola 2 Litros', 'Botella familiar de Coca-Cola helada de 2 Litros.', 13.00, '/images/gaseosa_refresco.jpg', 1),
+(40, 7, 'Coca-Cola 3 Litros', 'Botella súper familiar de Coca-Cola helada de 3 Litros.', 16.00, '/images/gaseosa_refresco.jpg', 1),
+(41, 7, 'Agua San Luis Sin Gas (625 ml)', 'Agua mineral San Luis sin gas helada o al tiempo (botella personal).', 3.00, '/images/agua_sin_gas.svg', 1),
+(42, 7, 'Agua San Luis Con Gas (625 ml)', 'Agua mineral San Luis con gas bien helada (botella personal).', 3.50, '/images/agua_con_gas.svg', 1),
+(43, 7, 'Agua San Luis 2.5 Litros', 'Botella familiar de agua San Luis sin gas de 2.5 Litros.', 7.00, '/images/agua_sin_gas.svg', 1),
+(44, 7, 'Agua Cielo Sin Gas (625 ml)', 'Agua Cielo sin gas helada o al tiempo (botella personal).', 3.00, '/images/agua_sin_gas.svg', 1),
+(45, 7, 'Agua Cielo Con Gas (625 ml)', 'Agua Cielo con gas bien helada (botella personal).', 3.50, '/images/agua_con_gas.svg', 1),
+(46, 7, 'Agua Cielo 1 Litro', 'Botella de agua Cielo sin gas de 1 Litro.', 4.50, '/images/agua_sin_gas.svg', 1),
+(47, 7, 'Agua San Mateo Sin Gas (600 ml)', 'Agua mineral de manantial San Mateo sin gas (botella personal).', 3.50, '/images/agua_sin_gas.svg', 1),
+(48, 7, 'Agua San Mateo Con Gas (600 ml)', 'Agua mineral de manantial San Mateo con gas (botella personal).', 4.00, '/images/agua_con_gas.svg', 1),
+(49, 7, 'Agua Mineral Socosani (500 ml)', 'Agua mineral natural gasificada Socosani bien helada.', 4.00, '/images/agua_con_gas.svg', 1);
 
 -- Usuarios de Sabor Chugurano
 -- El backend reemplaza este marcador por una contraseña aleatoria fuerte al iniciar.
