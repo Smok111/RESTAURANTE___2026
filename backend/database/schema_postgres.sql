@@ -259,6 +259,7 @@ SELECT setval(pg_get_serial_sequence('menu_items', 'id'), COALESCE((SELECT MAX(i
 INSERT INTO menu_items (category_id, name, description, price, image_url, is_available)
 SELECT v.category_id, v.name, v.description, v.price, v.image_url, TRUE
 FROM (VALUES
+  (7, 'Inca Kola Gordita (625 ml)', 'Clásica botella de vidrio Inca Kola Gordita bien helada de 625 ml.', 6.00, '/images/gaseosa_refresco.jpg'),
   (7, 'Inca Kola 1 Litro', 'Botella de Inca Kola helada de 1 Litro, ideal para compartir en mesa.', 8.00, '/images/gaseosa_refresco.jpg'),
   (7, 'Inca Kola 1.5 Litros', 'Botella de Inca Kola helada de 1.5 Litros (litro y medio).', 10.00, '/images/gaseosa_refresco.jpg'),
   (7, 'Inca Kola 2 Litros', 'Botella familiar de Inca Kola helada de 2 Litros.', 13.00, '/images/gaseosa_refresco.jpg'),

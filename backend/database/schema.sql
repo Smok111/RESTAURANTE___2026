@@ -201,7 +201,8 @@ INSERT OR IGNORE INTO menu_items (id, category_id, name, description, price, ima
 (46, 7, 'Agua Cielo 1 Litro', 'Botella de agua Cielo sin gas de 1 Litro.', 4.50, '/images/agua_sin_gas.svg', 1),
 (47, 7, 'Agua San Mateo Sin Gas (600 ml)', 'Agua mineral de manantial San Mateo sin gas (botella personal).', 3.50, '/images/agua_sin_gas.svg', 1),
 (48, 7, 'Agua San Mateo Con Gas (600 ml)', 'Agua mineral de manantial San Mateo con gas (botella personal).', 4.00, '/images/agua_con_gas.svg', 1),
-(49, 7, 'Agua Mineral Socosani (500 ml)', 'Agua mineral natural gasificada Socosani bien helada.', 4.00, '/images/agua_con_gas.svg', 1);
+(49, 7, 'Agua Mineral Socosani (500 ml)', 'Agua mineral natural gasificada Socosani bien helada.', 4.00, '/images/agua_con_gas.svg', 1),
+(50, 7, 'Inca Kola Gordita (625 ml)', 'Clásica botella de vidrio Inca Kola Gordita bien helada de 625 ml.', 6.00, '/images/gaseosa_refresco.jpg', 1);
 
 -- Usuarios de Sabor Chugurano
 -- El backend reemplaza este marcador por una contraseña aleatoria fuerte al iniciar.
