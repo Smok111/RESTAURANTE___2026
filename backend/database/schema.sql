@@ -225,7 +225,9 @@ INSERT OR IGNORE INTO menu_items (id, category_id, name, description, price, ima
 (66, 9, 'Sándwich de Lomo al Jugo', 'Pan francés o ciabatta crocante relleno con lomo fino al jugo, cebolla y tomate.', 14.00, '/images/sandwich_desayuno.svg', 1, 0),
 (67, 9, 'Sándwich Mixto (Jamón y Queso)', 'Pan tostado caliente con jamón inglés y queso edam fundido.', 6.00, '/images/sandwich_desayuno.svg', 1, 0),
 (68, 9, 'Sándwich Triple Clásico', 'Clásico sándwich triple con palta fresca, tomate y huevo duro.', 7.00, '/images/sandwich_desayuno.svg', 1, 0),
-(69, 9, 'Café Pasado / c/ Leche', 'Taza de café peruano recién pasado (negro o con leche) e infusiones calientes.', 4.00, '/images/sandwich_desayuno.svg', 1, 0);
+(69, 9, 'Café Pasado / c/ Leche', 'Taza de café peruano recién pasado (negro o con leche) e infusiones calientes.', 4.00, '/images/sandwich_desayuno.svg', 1, 0),
+(70, 4, 'Pollo Broaster', 'Presa de pollo súper crocante estilo broaster / broster con papas fritas artesanales, ensalada fresca y cremas.', 14.00, '/images/pavita_dorada.jpg', 1, 1),
+(71, 4, 'Saltadito de Pollo', 'Trozos de pollo saltadito / saltado al wok con cebolla, tomate, ají amarillo y culantro, servido con papas fritas y arroz.', 16.00, '/images/lomo_saltado.png', 1, 1);
 
 -- Usuarios de Sabor Chugurano
 -- El backend reemplaza este marcador por una contraseña aleatoria fuerte al iniciar.

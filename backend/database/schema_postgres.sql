@@ -289,6 +289,8 @@ FROM (VALUES
   (8, 'Alitas a la Maracuyá', 'Crujientes alitas de noche glaseadas en salsa dulce-cítrica de maracuyá, con papas fritas.', 17.00, '/images/alitas_noche.svg', FALSE),
   (8, 'Alitas Picantes', 'Alitas nocturnas bañadas en salsa picante de la casa, acompañadas de papas fritas y cremas.', 16.00, '/images/alitas_noche.svg', FALSE),
   (8, 'Alitas Broster (Noche)', 'Porción nocturna de alitas estilo broaster / broster súper crocantes con papas fritas y cremas.', 15.00, '/images/pavita_dorada.jpg', FALSE),
+  (4, 'Pollo Broaster', 'Presa de pollo súper crocante estilo broaster / broster con papas fritas artesanales, ensalada fresca y cremas.', 14.00, '/images/pavita_dorada.jpg', TRUE),
+  (4, 'Saltadito de Pollo', 'Trozos de pollo saltadito / saltado al wok con cebolla, tomate, ají amarillo y culantro, servido con papas fritas y arroz.', 16.00, '/images/lomo_saltado.png', TRUE),
   (9, 'Desayuno Lomo al Jugo', 'Jugoso lomo fino saltado al jugo para desayuno, servido con pan crocante o arroz caliente y café/infusión.', 16.00, '/images/lomo_saltado.png', FALSE),
   (9, 'Desayuno Pescado Frito', 'Filete de pescado frito crocante para desayuno, acompañado de pan francés o camote, zarza y café/infusión.', 14.00, '/images/pescado_frito.jpg', FALSE),
   (9, 'Desayuno Americano / Chugurano', 'Huevos al gusto, jamón o salchicha dorada, pan francés crocante y café o infusión caliente.', 12.00, '/images/costilla_dorada.jpg', FALSE),

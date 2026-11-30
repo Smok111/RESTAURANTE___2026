@@ -54,7 +54,9 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   Search,
-  Camera
+  Camera,
+  Check,
+  Save
 } from "lucide-react";
 
 import { QRCodeCanvas } from "qrcode.react";
@@ -162,6 +164,10 @@ export default function Dashboard() {
   const [dailyMenuHoy, setDailyMenuHoy] = useState<MenuDia | null>(null);
   const [menuSearch, setMenuSearch] = useState("");
   const [menuCatFilter, setMenuCatFilter] = useState<number | "all">("all");
+  const [draftPrices, setDraftPrices] = useState<Record<number, string>>({});
+  const [savingPriceId, setSavingPriceId] = useState<number | null>(null);
+  const [isBatchSavingPrices, setIsBatchSavingPrices] = useState(false);
+  const [menuToast, setMenuToast] = useState<string | null>(null);
   const [dishForm, setDishForm] = useState({
     name: "",
     description: "",
@@ -390,9 +396,81 @@ export default function Dashboard() {
       setEditingDish(null);
       setDishForm({ name: "", description: "", price: "", category_id: categories[0]?.id ?? 1, image_url: "", is_available: true, includes_entrada: true });
       await fetchMenu();
+      showMenuNotice(editingDish ? "Plato actualizado ✓" : "Plato agregado a la carta ✓");
     } catch (err) {
       console.error(err);
       alert(err instanceof Error ? err.message : "Error de conexión al guardar el plato.");
+    }
+  };
+
+  const showMenuNotice = (msg: string) => {
+    setMenuToast(msg);
+    setTimeout(() => setMenuToast((prev) => (prev === msg ? null : prev)), 2600);
+  };
+
+  const dirtyPriceItems = useMemo(() => {
+    const dirty: { id: number; price: number }[] = [];
+    for (const dish of menuItems) {
+      const raw = draftPrices[dish.id];
+      if (raw === undefined) continue;
+      const parsed = parseFloat(raw);
+      if (!Number.isNaN(parsed) && parsed > 0 && Math.abs(parsed - dish.price) > 0.001) {
+        dirty.push({ id: dish.id, price: Number(parsed.toFixed(2)) });
+      }
+    }
+    return dirty;
+  }, [menuItems, draftPrices]);
+
+  const saveSingleDishPrice = async (dish: MenuItem) => {
+    const raw = draftPrices[dish.id];
+    const parsed = parseFloat(raw ?? "");
+    if (Number.isNaN(parsed) || parsed <= 0) {
+      alert("Ingresa un precio válido mayor a 0.");
+      return;
+    }
+    const newPrice = Number(parsed.toFixed(2));
+    setSavingPriceId(dish.id);
+    try {
+      const res = await apiFetch(`/menu/${dish.id}/price`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ price: newPrice }),
+      });
+      if (!res.ok) throw new Error("No se pudo actualizar el precio.");
+      setMenuItems((prev) => prev.map((d) => (d.id === dish.id ? { ...d, price: newPrice } : d)));
+      setDraftPrices((prev) => {
+        const next = { ...prev };
+        delete next[dish.id];
+        return next;
+      });
+      showMenuNotice(`${dish.name}: S/ ${newPrice.toFixed(2)} ✓`);
+    } catch (err) {
+      alert(err instanceof Error ? err.message : "Error al actualizar precio.");
+    } finally {
+      setSavingPriceId(null);
+    }
+  };
+
+  const saveAllDraftPrices = async () => {
+    if (dirtyPriceItems.length === 0) return;
+    setIsBatchSavingPrices(true);
+    try {
+      const res = await apiFetch("/menu/prices", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ items: dirtyPriceItems }),
+      });
+      if (!res.ok) throw new Error("No se pudieron guardar los precios.");
+      const priceMap = new Map(dirtyPriceItems.map((it) => [it.id, it.price]));
+      setMenuItems((prev) =>
+        prev.map((d) => (priceMap.has(d.id) ? { ...d, price: priceMap.get(d.id)! } : d))
+      );
+      setDraftPrices({});
+      showMenuNotice(`${dirtyPriceItems.length} precios actualizados ✓`);
+    } catch (err) {
+      alert(err instanceof Error ? err.message : "Error al guardar precios.");
+    } finally {
+      setIsBatchSavingPrices(false);
     }
   };
 
@@ -465,8 +543,6 @@ export default function Dashboard() {
       includes_entrada: dish.includes_entrada ?? categoriaIncluyeEntradaPorDefecto(dish.category_id),
     });
     setShowAddDish(true);
-    // Lleva al formulario para no tener que subir manualmente hasta arriba
-    setTimeout(() => dishFormRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 80);
   };
 
   const deleteStaff = async (id: number) => {
@@ -1171,27 +1247,36 @@ export default function Dashboard() {
                 </div>
               </div>
 
-              {/* Formulario de agregar/editar plato */}
+              {/* Modal flotante de agregar/editar plato (sin perder posición en la lista) */}
               <AnimatePresence>
                 {showAddDish && (
                   <motion.div
-                    ref={dishFormRef}
-                    initial={{ opacity: 0, height: 0 }}
-                    animate={{ opacity: 1, height: "auto" }}
-                    exit={{ opacity: 0, height: 0 }}
-                    className="bg-zinc-900/80 border border-white/10 rounded-3xl p-4 sm:p-6 backdrop-blur-md overflow-hidden scroll-mt-4"
+                    initial={{ opacity: 0 }}
+                    animate={{ opacity: 1 }}
+                    exit={{ opacity: 0 }}
+                    className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
+                    onClick={() => { setShowAddDish(false); setEditingDish(null); }}
                   >
-                    <div className="flex flex-wrap justify-between items-center gap-2 mb-6">
-                      <h3 className="text-lg font-bold">
-                        {editingDish ? "Editar Plato" : "Crear Nuevo Plato en la Carta"}
-                      </h3>
-                      <button
-                        onClick={() => { setShowAddDish(false); setEditingDish(null); }}
-                        className="p-1.5 text-zinc-400 hover:text-white"
-                      >
-                        <X className="w-5 h-5" />
-                      </button>
-                    </div>
+                    <motion.div
+                      ref={dishFormRef}
+                      initial={{ opacity: 0, scale: 0.96, y: 12 }}
+                      animate={{ opacity: 1, scale: 1, y: 0 }}
+                      exit={{ opacity: 0, scale: 0.96, y: 12 }}
+                      onClick={(e) => e.stopPropagation()}
+                      className="w-full max-w-3xl max-h-[90vh] overflow-y-auto bg-zinc-900 border border-white/15 rounded-3xl p-5 sm:p-6 shadow-2xl"
+                    >
+                      <div className="flex flex-wrap justify-between items-center gap-2 mb-5 pb-3 border-b border-white/10">
+                        <h3 className="text-lg font-bold text-white">
+                          {editingDish ? `Editar: ${editingDish.name}` : "Crear Nuevo Plato en la Carta"}
+                        </h3>
+                        <button
+                          type="button"
+                          onClick={() => { setShowAddDish(false); setEditingDish(null); }}
+                          className="p-1.5 rounded-xl bg-zinc-800 text-zinc-400 hover:text-white cursor-pointer"
+                        >
+                          <X className="w-5 h-5" />
+                        </button>
+                      </div>
 
                     <form onSubmit={handleSaveDish} className="grid grid-cols-1 md:grid-cols-2 gap-4">
                       <div>
@@ -1411,18 +1496,52 @@ export default function Dashboard() {
                         </button>
                         <button
                           type="submit"
-                          className="px-6 py-2.5 bg-primary text-primary-foreground rounded-xl font-bold text-xs hover:bg-primary/90 transition-all shadow-md shadow-primary/20"
+                          className="px-6 py-2.5 bg-primary text-primary-foreground rounded-xl font-bold text-xs hover:bg-primary/90 transition-all shadow-md shadow-primary/20 cursor-pointer"
                         >
                           {editingDish ? "Guardar Cambios" : "Agregar a la Carta"}
                         </button>
                       </div>
                     </form>
+                    </motion.div>
                   </motion.div>
                 )}
               </AnimatePresence>
 
-              {/* Lista de Platos */}
+              {/* Lista de Platos con Edición Rápida de Precios */}
               <div className="bg-zinc-900/40 border border-white/5 rounded-3xl p-4 sm:p-6 backdrop-blur-md space-y-4">
+                {menuToast && (
+                  <div className="px-4 py-2.5 rounded-2xl bg-emerald-500/15 border border-emerald-500/40 text-emerald-300 text-xs font-bold flex items-center gap-2">
+                    <Check className="w-4 h-4 shrink-0" />
+                    <span>{menuToast}</span>
+                  </div>
+                )}
+
+                {dirtyPriceItems.length > 0 && (
+                  <div className="sticky top-2 z-20 px-4 py-3 rounded-2xl bg-amber-500 text-zinc-950 flex flex-wrap items-center justify-between gap-3 shadow-xl shadow-amber-500/20">
+                    <div className="text-xs font-black">
+                      Tienes {dirtyPriceItems.length} {dirtyPriceItems.length === 1 ? "precio modificado" : "precios modificados"} sin guardar
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setDraftPrices({})}
+                        className="px-3 py-1.5 rounded-xl bg-zinc-950/15 hover:bg-zinc-950/25 text-zinc-950 font-bold text-xs cursor-pointer"
+                      >
+                        Descartar
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isBatchSavingPrices}
+                        onClick={saveAllDraftPrices}
+                        className="px-4 py-1.5 rounded-xl bg-zinc-950 hover:bg-zinc-800 text-amber-400 font-black text-xs inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                      >
+                        <Save className="w-3.5 h-3.5" />
+                        {isBatchSavingPrices ? "Guardando..." : `Guardar todos (${dirtyPriceItems.length})`}
+                      </button>
+                    </div>
+                  </div>
+                )}
+
                 <div className="flex flex-col lg:flex-row gap-3 lg:items-center lg:justify-between">
                   <div className="relative flex-1 max-w-md">
                     <Search className="w-4 h-4 text-zinc-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
@@ -1473,7 +1592,7 @@ export default function Dashboard() {
                         <th className="pb-4 px-4 font-semibold w-16">Foto</th>
                         <th className="pb-4 px-4 font-semibold">Plato</th>
                         <th className="pb-4 px-4 font-semibold">Categoría</th>
-                        <th className="pb-4 px-4 font-semibold">Precio</th>
+                        <th className="pb-4 px-4 font-semibold">Precio rápido (S/)</th>
                         <th className="pb-4 px-4 font-semibold">Estado</th>
                         <th className="pb-4 px-4 font-semibold text-right">Acciones</th>
                       </tr>
@@ -1481,6 +1600,13 @@ export default function Dashboard() {
                     <tbody className="divide-y divide-white/5 text-sm">
                       {filteredMenuItems.map((dish) => {
                         const cat = categories.find(c => c.id === dish.category_id)?.name || "General";
+                        const draftVal = draftPrices[dish.id] ?? dish.price.toFixed(2);
+                        const parsedDraft = parseFloat(draftVal);
+                        const isPriceDirty =
+                          draftPrices[dish.id] !== undefined &&
+                          !Number.isNaN(parsedDraft) &&
+                          parsedDraft > 0 &&
+                          Math.abs(parsedDraft - dish.price) > 0.001;
                         return (
                           <tr key={dish.id} className="hover:bg-white/5 transition-colors">
                             <td className="py-4 px-4">
@@ -1510,8 +1636,52 @@ export default function Dashboard() {
                                 </span>
                               )}
                             </td>
-                            <td className="py-4 px-4 font-black text-primary">
-                              S/ {dish.price.toFixed(2)}
+                            <td className="py-4 px-4">
+                              <div className="inline-flex items-center gap-1.5">
+                                <div className="relative">
+                                  <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-[11px] font-bold text-zinc-500">
+                                    S/
+                                  </span>
+                                  <input
+                                    type="number"
+                                    step="0.50"
+                                    min="0.50"
+                                    value={draftVal}
+                                    onChange={(e) =>
+                                      setDraftPrices((prev) => ({ ...prev, [dish.id]: e.target.value }))
+                                    }
+                                    onKeyDown={(e) => {
+                                      if (e.key === "Enter" && isPriceDirty) {
+                                        e.preventDefault();
+                                        void saveSingleDishPrice(dish);
+                                      } else if (e.key === "Escape") {
+                                        setDraftPrices((prev) => {
+                                          const next = { ...prev };
+                                          delete next[dish.id];
+                                          return next;
+                                        });
+                                      }
+                                    }}
+                                    className={`w-24 pl-7 pr-2 py-1.5 rounded-xl text-xs font-black focus:outline-none transition ${
+                                      isPriceDirty
+                                        ? "bg-amber-500/15 border border-amber-400 text-amber-300"
+                                        : "bg-zinc-950 border border-white/10 text-primary focus:border-primary"
+                                    }`}
+                                    title="Edita el precio directo y presiona Enter"
+                                  />
+                                </div>
+                                {isPriceDirty && (
+                                  <button
+                                    type="button"
+                                    disabled={savingPriceId === dish.id}
+                                    onClick={() => saveSingleDishPrice(dish)}
+                                    className="p-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-zinc-950 font-black transition cursor-pointer"
+                                    title="Guardar nuevo precio (Enter)"
+                                  >
+                                    <Check className="w-3.5 h-3.5" />
+                                  </button>
+                                )}
+                              </div>
                             </td>
                             <td className="py-4 px-4">
                               <span className={`px-3 py-1 rounded-full text-xs font-bold border ${dish.is_available

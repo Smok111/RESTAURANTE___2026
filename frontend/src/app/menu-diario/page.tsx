@@ -85,6 +85,8 @@ export default function MenuDiarioPage() {
   // Edición inline de plato
   const [editandoPlatoId, setEditandoPlatoId] = useState<number | null>(null);
   const [editForm, setEditForm] = useState({ nombre: "", precio: 10.0, descripcion: "" });
+  const [quickPriceId, setQuickPriceId] = useState<number | null>(null);
+  const [quickPriceVal, setQuickPriceVal] = useState<string>("");
 
   // Nueva entrada
   const [nuevaEntrada, setNuevaEntrada] = useState("");
@@ -232,12 +234,29 @@ export default function MenuDiarioPage() {
     );
   };
 
-  const handleAplicarPrecioGlobal = async () => {
-    if (!menuActivo || precioGlobal <= 0) return;
+  const handleAplicarPrecioGlobal = async (valorOverride?: number) => {
+    const targetPrecio = valorOverride ?? precioGlobal;
+    if (!menuActivo || targetPrecio <= 0) return;
+    if (valorOverride !== undefined) setPrecioGlobal(valorOverride);
     const platos = menuActivo.platos.map((p) =>
-      p.categoria === "Segundo" || !p.categoria ? { ...p, precio: precioGlobal } : p
+      p.categoria === "Segundo" || !p.categoria ? { ...p, precio: targetPrecio } : p
     );
-    await persistir({ precio_menu: precioGlobal, platos }, `Precio S/ ${precioGlobal.toFixed(2)} aplicado`);
+    await persistir({ precio_menu: targetPrecio, platos }, `Precio S/ ${targetPrecio.toFixed(2)} aplicado`);
+  };
+
+  const handleGuardarPrecioRapido = async (platoId: number) => {
+    if (!menuActivo) return;
+    const parsed = parseFloat(quickPriceVal);
+    if (Number.isNaN(parsed) || parsed <= 0) {
+      setQuickPriceId(null);
+      return;
+    }
+    const newPrice = Number(parsed.toFixed(2));
+    const platos = menuActivo.platos.map((p) =>
+      p.id === platoId ? { ...p, precio: newPrice } : p
+    );
+    setQuickPriceId(null);
+    await persistir({ platos }, `Precio actualizado: S/ ${newPrice.toFixed(2)}`);
   };
 
   const handleToggleCatalogoPlato = async (catItem: CatalogoPlato) => {
@@ -499,12 +518,35 @@ export default function MenuDiarioPage() {
                   min="1"
                   value={precioGlobal}
                   onChange={(e) => setPrecioGlobal(parseFloat(e.target.value) || 10)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      void handleAplicarPrecioGlobal();
+                    }
+                  }}
                   className="w-16 bg-zinc-900 border border-zinc-700 rounded-lg text-white text-xs px-2 py-1 text-center font-bold"
                 />
+                <div className="flex items-center gap-1">
+                  {[10, 12, 15].map((preset) => (
+                    <button
+                      key={preset}
+                      type="button"
+                      onClick={() => void handleAplicarPrecioGlobal(preset)}
+                      className={`px-1.5 py-1 rounded-md text-[10px] font-black transition cursor-pointer ${
+                        Math.abs(precioGlobal - preset) < 0.01
+                          ? "bg-amber-500 text-zinc-950"
+                          : "bg-zinc-900 text-zinc-400 hover:text-white border border-zinc-800"
+                      }`}
+                      title={`Aplicar S/ ${preset} a todo el menú`}
+                    >
+                      S/{preset}
+                    </button>
+                  ))}
+                </div>
                 <button
                   type="button"
-                  onClick={handleAplicarPrecioGlobal}
-                  className="px-2 py-1 bg-zinc-800 hover:bg-zinc-700 text-amber-300 text-[11px] font-bold rounded-lg"
+                  onClick={() => void handleAplicarPrecioGlobal()}
+                  className="px-2 py-1 bg-zinc-800 hover:bg-zinc-700 text-amber-300 text-[11px] font-bold rounded-lg cursor-pointer"
                 >
                   Aplicar
                 </button>
@@ -869,9 +911,47 @@ export default function MenuDiarioPage() {
                                   <p className="text-xs text-zinc-400 mt-0.5 line-clamp-2">{plato.descripcion}</p>
                                 )}
                               </div>
-                              <span className="font-bold text-amber-400 text-sm shrink-0">
-                                S/ {Number(plato.precio).toFixed(2)}
-                              </span>
+                              {quickPriceId === plato.id ? (
+                                <div className="flex items-center gap-1 shrink-0">
+                                  <input
+                                    type="number"
+                                    step="0.50"
+                                    min="0.50"
+                                    autoFocus
+                                    value={quickPriceVal}
+                                    onChange={(e) => setQuickPriceVal(e.target.value)}
+                                    onKeyDown={(e) => {
+                                      if (e.key === "Enter") {
+                                        e.preventDefault();
+                                        void handleGuardarPrecioRapido(plato.id);
+                                      } else if (e.key === "Escape") {
+                                        setQuickPriceId(null);
+                                      }
+                                    }}
+                                    className="w-20 px-2 py-1 bg-zinc-900 border border-amber-400 rounded-lg text-xs font-black text-amber-300 text-center focus:outline-none"
+                                  />
+                                  <button
+                                    type="button"
+                                    onClick={() => void handleGuardarPrecioRapido(plato.id)}
+                                    className="p-1.5 rounded-lg bg-emerald-500 text-zinc-950 font-black cursor-pointer"
+                                    title="Guardar precio (Enter)"
+                                  >
+                                    <Check className="w-3.5 h-3.5" />
+                                  </button>
+                                </div>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setQuickPriceId(plato.id);
+                                    setQuickPriceVal(Number(plato.precio).toFixed(2));
+                                  }}
+                                  title="Clic para cambiar precio rápido"
+                                  className="px-2.5 py-1 rounded-lg bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/30 font-bold text-amber-400 text-xs shrink-0 transition cursor-pointer"
+                                >
+                                  S/ {Number(plato.precio).toFixed(2)}
+                                </button>
+                              )}
                             </div>
 
                             <div className="flex items-center justify-between pt-2 border-t border-zinc-800/80">

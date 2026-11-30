@@ -138,7 +138,9 @@ func main() {
 
 	// Menú y categorías (gestión) — Administrador (y disponibilidad para Cocinero)
 	priv.Post("/menu", admin, createMenuItem)
+	priv.Patch("/menu/prices", admin, batchUpdateMenuItemPrices)
 	priv.Put("/menu/:id", admin, updateMenuItem)
+	priv.Patch("/menu/:id/price", admin, updateMenuItemPrice)
 	priv.Patch("/menu/:id/toggle", adminOCocina, toggleMenuItemAvailability)
 	priv.Delete("/menu/:id", admin, deleteMenuItem)
 	priv.Post("/categories", admin, createCategory)
@@ -774,6 +776,56 @@ func updateMenuItem(c *fiber.Ctx) error {
 		}
 	}
 	return c.JSON(fiber.Map{"message": "Plato actualizado exitosamente"})
+}
+
+func updateMenuItemPrice(c *fiber.Ctx) error {
+	id := c.Params("id")
+	var req struct {
+		Price float64 `json:"price"`
+	}
+	if err := c.BodyParser(&req); err != nil || req.Price <= 0 {
+		return c.Status(400).JSON(fiber.Map{"error": "Ingresa un precio válido mayor a 0"})
+	}
+	res, err := database.DB.Exec("UPDATE menu_items SET price = $1 WHERE id = $2", req.Price, id)
+	if err != nil {
+		return c.Status(500).JSON(fiber.Map{"error": err.Error()})
+	}
+	if rowsAffected, _ := res.RowsAffected(); rowsAffected == 0 {
+		return c.Status(404).JSON(fiber.Map{"error": "Plato no encontrado"})
+	}
+	return c.JSON(fiber.Map{"message": "Precio actualizado", "price": req.Price})
+}
+
+func batchUpdateMenuItemPrices(c *fiber.Ctx) error {
+	var req struct {
+		Items []struct {
+			ID    int64   `json:"id"`
+			Price float64 `json:"price"`
+		} `json:"items"`
+	}
+	if err := c.BodyParser(&req); err != nil || len(req.Items) == 0 {
+		return c.Status(400).JSON(fiber.Map{"error": "Debes enviar al menos un plato con precio válido"})
+	}
+	for _, it := range req.Items {
+		if it.ID <= 0 || it.Price <= 0 {
+			return c.Status(400).JSON(fiber.Map{"error": "Todos los precios deben ser mayores a 0"})
+		}
+	}
+	tx, err := database.DB.Begin()
+	if err != nil {
+		return c.Status(500).JSON(fiber.Map{"error": err.Error()})
+	}
+	defer tx.Rollback()
+
+	for _, it := range req.Items {
+		if _, err := tx.Exec("UPDATE menu_items SET price = $1 WHERE id = $2", it.Price, it.ID); err != nil {
+			return c.Status(500).JSON(fiber.Map{"error": err.Error()})
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return c.Status(500).JSON(fiber.Map{"error": err.Error()})
+	}
+	return c.JSON(fiber.Map{"message": "Precios actualizados exitosamente", "updated": len(req.Items)})
 }
 
 func toggleMenuItemAvailability(c *fiber.Ctx) error {
