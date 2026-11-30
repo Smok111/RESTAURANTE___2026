@@ -8,6 +8,7 @@ import {
   normalizarEntradas,
   combinarMenuHoyConCarta,
   coincideBusqueda,
+  resolveDishImageUrl,
 } from "@/lib/menuDiario";
 
 import { motion, AnimatePresence } from "framer-motion";
@@ -792,7 +793,7 @@ export default function Home() {
                   "/images/arroz_mariscos.png",
                   "/images/chicha_morada.png"
                 ];
-                const img = item.image_url || defaultImgs[i % defaultImgs.length];
+                const img = resolveDishImageUrl(item.image_url) || defaultImgs[i % defaultImgs.length];
                 const isMenuDia = item.category_id === 1;
                 const llevaEntrada = item.includes_entrada ?? (item.category_id !== 2 && item.category_id !== 7);
 

@@ -9,6 +9,8 @@ import {
   togglePlatoCarta,
   normalizarEntradas,
   etiquetaMesa,
+  ordenarPlatosCarta,
+  coincideBusqueda,
 } from "@/lib/menuDiario";
 import {
   NotificationPermState,
@@ -258,13 +260,14 @@ export default function Cocina() {
   }, [entradasHoy, stockMenuItems]);
 
   const filteredStockItems = useMemo(() => {
-    const q = stockSearch.trim().toLowerCase();
-    return stockMenuItems.filter((m) => {
-      if (m.category_id === 2) return false; // Las entradas van en el bloque superior
-      if (stockCat !== "all" && m.category_id !== stockCat) return false;
-      if (q && !m.name.toLowerCase().includes(q)) return false;
-      return true;
-    });
+    return ordenarPlatosCarta(
+      stockMenuItems.filter((m) => {
+        if (m.category_id === 2) return false; // Las entradas van en el bloque superior
+        if (stockCat !== "all" && m.category_id !== stockCat) return false;
+        if (stockSearch.trim() && !coincideBusqueda(m.name, stockSearch)) return false;
+        return true;
+      })
+    );
   }, [stockMenuItems, stockCat, stockSearch]);
 
   const handleToggleEntrada = async (ent: EntradaDetalle) => {

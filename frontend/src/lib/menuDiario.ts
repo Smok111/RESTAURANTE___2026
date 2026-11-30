@@ -108,14 +108,102 @@ export function etiquetaMesa(tableNumber: number, customerName?: string): string
 }
 
 // Combina los platos del día configurados en daily_menus con la carta (menu_items)
-// para que meseros y web pública muestren exactamente el menú de hoy.
+// para que meseros y web pública muestren exactamente el menú de hoy ordenado.
+export function ordenarPlatosCarta<T extends { id: number; name: string; category_id?: number }>(
+  items: T[]
+): T[] {
+  return [...items].sort((a, b) => {
+    const catA = a.category_id ?? 999;
+    const catB = b.category_id ?? 999;
+    if (catA !== catB) return catA - catB;
+    const nameCmp = normalizarTextoBusqueda(a.name).localeCompare(
+      normalizarTextoBusqueda(b.name),
+      "es"
+    );
+    if (nameCmp !== 0) return nameCmp;
+    return a.id - b.id;
+  });
+}
+
+export function resolveDishImageUrl(url?: string): string {
+  const clean = (url || "").trim();
+  if (!clean) return "";
+  if (clean.startsWith("/uploads/")) {
+    const base = (process.env.NEXT_PUBLIC_API_URL || "http://localhost:8080/api")
+      .replace(/\/api\/?$/, "")
+      .replace(/\/$/, "");
+    return `${base}${clean}`;
+  }
+  return clean;
+}
+
+export const GALERIA_PLATOS_CASA: { label: string; url: string }[] = [
+  { label: "Costilla Dorada", url: "/images/costilla_dorada.jpg" },
+  { label: "Pavita Dorada", url: "/images/pavita_dorada.jpg" },
+  { label: "Seco de Pollo", url: "/images/seco_pollo.jpg" },
+  { label: "Pescado Frito", url: "/images/pescado_frito.jpg" },
+  { label: "Sopa del Día", url: "/images/sopa_del_dia.jpg" },
+  { label: "Papa a la Huancaína", url: "/images/papa_huancaina.jpg" },
+  { label: "Ceviche Clásico", url: "/images/ceviche_hero.png" },
+  { label: "Ceviche Mixto", url: "/images/ceviche_mixto.jpg" },
+  { label: "Chicharrón Pescado", url: "/images/chicharron_pescado.jpg" },
+  { label: "Chicharrón Pota", url: "/images/chicharron_pota.jpg" },
+  { label: "Trucha Frita", url: "/images/trucha_frita.jpg" },
+  { label: "Trío Marino", url: "/images/trio_marino.jpg" },
+  { label: "Arroz c/ Mariscos", url: "/images/arroz_mariscos.png" },
+  { label: "Lomo Saltado", url: "/images/lomo_saltado.png" },
+  { label: "Causa Rellena", url: "/images/causa_rellena.png" },
+  { label: "Parihuela", url: "/images/parihuela.png" },
+  { label: "Chicha Morada", url: "/images/chicha_morada.png" },
+  { label: "Gaseosa / Refresco", url: "/images/gaseosa_refresco.jpg" },
+];
+
+export async function compressImageFile(
+  file: File,
+  maxDim: number = 720,
+  quality: number = 0.8
+): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error("No se pudo leer el archivo de imagen"));
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => reject(new Error("El archivo no es una imagen válida"));
+      img.onload = () => {
+        let { width, height } = img;
+        if (width > maxDim || height > maxDim) {
+          if (width >= height) {
+            height = Math.round((height * maxDim) / width);
+            width = maxDim;
+          } else {
+            width = Math.round((width * maxDim) / height);
+            height = maxDim;
+          }
+        }
+        const canvas = document.createElement("canvas");
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext("2d");
+        if (!ctx) {
+          reject(new Error("No se pudo procesar el lienzo de imagen"));
+          return;
+        }
+        ctx.drawImage(img, 0, 0, width, height);
+        resolve(canvas.toDataURL("image/jpeg", quality));
+      };
+      img.src = String(reader.result || "");
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
 export function combinarMenuHoyConCarta<T extends CartaItemBase>(
   menuItems: T[],
   todayDailyMenu: MenuDia | null | undefined
 ): T[] {
-  if (!todayDailyMenu) return menuItems;
+  if (!todayDailyMenu) return ordenarPlatosCarta(menuItems);
   const otros = menuItems.filter((i) => i.category_id !== 1);
-  if (todayDailyMenu.activo === false) return otros;
+  if (todayDailyMenu.activo === false) return ordenarPlatosCarta(otros);
 
   const hoyPlatos: T[] = [];
   for (const p of todayDailyMenu.platos || []) {
@@ -135,7 +223,7 @@ export function combinarMenuHoyConCarta<T extends CartaItemBase>(
       includes_entrada: true,
     });
   }
-  return [...hoyPlatos, ...otros];
+  return ordenarPlatosCarta([...hoyPlatos, ...otros]);
 }
 
 async function errorMessage(res: Response): Promise<string> {

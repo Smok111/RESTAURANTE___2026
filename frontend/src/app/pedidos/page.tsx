@@ -9,6 +9,8 @@ import {
   combinarMenuHoyConCarta,
   coincideBusqueda,
   etiquetaMesa,
+  ordenarPlatosCarta,
+  resolveDishImageUrl,
 } from "@/lib/menuDiario";
 import {
   NotificationPermState,
@@ -560,15 +562,15 @@ function PedidosContent() {
 
 
   const filteredItems = useMemo(() => {
-    if (searchQuery.trim()) {
-      return effectiveMenuItems.filter((item) => {
-        const catName = categories.find((c) => c.id === item.category_id)?.name || "";
-        return coincideBusqueda(`${item.name} ${item.description || ""} ${catName}`, searchQuery);
-      });
-    }
-    return selectedCategory === "all"
+    const base = searchQuery.trim()
+      ? effectiveMenuItems.filter((item) => {
+          const catName = categories.find((c) => c.id === item.category_id)?.name || "";
+          return coincideBusqueda(`${item.name} ${item.description || ""} ${catName}`, searchQuery);
+        })
+      : selectedCategory === "all"
       ? effectiveMenuItems
       : effectiveMenuItems.filter((i) => i.category_id === selectedCategory);
+    return ordenarPlatosCarta(base);
   }, [effectiveMenuItems, selectedCategory, searchQuery, categories]);
 
   const salonTables = tables.slice(0, 8);
@@ -1395,7 +1397,7 @@ function PedidosContent() {
                           <div className="relative h-32 w-full bg-zinc-950 overflow-hidden">
                             {item.image_url ? (
                               <img
-                                src={item.image_url}
+                                src={resolveDishImageUrl(item.image_url)}
                                 alt={item.name}
                                 className="w-full h-full object-cover transition-transform duration-500 hover:scale-105"
                               />

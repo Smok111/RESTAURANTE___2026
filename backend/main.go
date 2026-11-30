@@ -16,6 +16,7 @@ import (
 	"casita-nortena/database"
 	"casita-nortena/middleware"
 	"casita-nortena/validation"
+
 	"github.com/gofiber/fiber/v2"
 	"github.com/gofiber/fiber/v2/middleware/cors"
 	"github.com/gofiber/fiber/v2/middleware/helmet"
@@ -199,7 +200,7 @@ func main() {
 }
 
 func getMenu(c *fiber.Ctx) error {
-	rows, err := database.DB.Query("SELECT id, name, COALESCE(description, ''), price::float8, category_id, is_available, COALESCE(includes_entrada, TRUE), COALESCE(image_url, '') FROM menu_items ORDER BY id ASC")
+	rows, err := database.DB.Query("SELECT id, name, COALESCE(description, ''), price::float8, category_id, is_available, COALESCE(includes_entrada, TRUE), COALESCE(image_url, '') FROM menu_items ORDER BY COALESCE(category_id, 999) ASC, LOWER(name) ASC, id ASC")
 	if err != nil {
 		return c.Status(500).JSON(fiber.Map{"error": err.Error()})
 	}
@@ -650,7 +651,7 @@ type MenuItemRequest struct {
 	Description     string  `json:"description" validate:"max=1000"`
 	Price           float64 `json:"price" validate:"required,gt=0"`
 	CategoryID      int     `json:"category_id" validate:"required,gt=0"`
-	ImageURL        string  `json:"image_url" validate:"max=255"`
+	ImageURL        string  `json:"image_url" validate:"max=150000"`
 	IsAvailable     bool    `json:"is_available"`
 	IncludesEntrada *bool   `json:"includes_entrada"`
 }
@@ -867,12 +868,12 @@ func getOrderById(c *fiber.Ctx) error {
 
 func getTablesStatus(c *fiber.Ctx) error {
 	type tableAcc struct {
-		status       string
-		orderStatus  string
-		orderID      int
-		orderIDs     []int
-		totalAmount  float64
-		createdAt    string
+		status      string
+		orderStatus string
+		orderID     int
+		orderIDs    []int
+		totalAmount float64
+		createdAt   string
 	}
 	accs := make([]tableAcc, 12)
 	for i := 0; i < 12; i++ {

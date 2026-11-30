@@ -8,9 +8,14 @@ import {
   actualizarStockDiario,
   normalizarEntradas,
   etiquetaMesa,
+  ordenarPlatosCarta,
+  resolveDishImageUrl,
+  compressImageFile,
+  GALERIA_PLATOS_CASA,
+  coincideBusqueda,
 } from "@/lib/menuDiario";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   UtensilsCrossed,
@@ -46,7 +51,9 @@ import {
   Download,
   Copy,
   PanelLeftClose,
-  PanelLeftOpen
+  PanelLeftOpen,
+  Search,
+  Camera
 } from "lucide-react";
 
 import { QRCodeCanvas } from "qrcode.react";
@@ -152,6 +159,8 @@ export default function Dashboard() {
   const [editingDish, setEditingDish] = useState<MenuItem | null>(null);
   const [isUploadingDishImg, setIsUploadingDishImg] = useState(false);
   const [dailyMenuHoy, setDailyMenuHoy] = useState<MenuDia | null>(null);
+  const [menuSearch, setMenuSearch] = useState("");
+  const [menuCatFilter, setMenuCatFilter] = useState<number | "all">("all");
   const [dishForm, setDishForm] = useState({
     name: "",
     description: "",
@@ -266,11 +275,25 @@ export default function Dashboard() {
   const fetchMenu = async () => {
     try {
       const res = await apiFetch("/menu");
-      if (res.ok) setMenuItems(await res.json() || []);
+      if (res.ok) setMenuItems(ordenarPlatosCarta((await res.json()) || []));
     } catch (err) {
       console.error(err);
     }
   };
+
+  const filteredMenuItems = useMemo(() => {
+    const sorted = ordenarPlatosCarta(menuItems);
+    return sorted.filter((dish) => {
+      if (menuCatFilter !== "all" && dish.category_id !== menuCatFilter) {
+        return false;
+      }
+      if (menuSearch.trim()) {
+        const catName = categories.find((c) => c.id === dish.category_id)?.name || "";
+        return coincideBusqueda(`${dish.name} ${dish.description || ""} ${catName}`, menuSearch);
+      }
+      return true;
+    });
+  }, [menuItems, menuCatFilter, menuSearch, categories]);
 
   const fetchCategories = async () => {
     try {
@@ -375,27 +398,16 @@ export default function Dashboard() {
 
   const handleDishImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = "";
     if (!file) return;
 
     setIsUploadingDishImg(true);
     try {
-      const formData = new FormData();
-      formData.append("image", file);
-
-      const res = await apiFetch("/upload", {
-        method: "POST",
-        body: formData
-      });
-
-      if (res.ok) {
-        const data = await res.json();
-        setDishForm(prev => ({ ...prev, image_url: data.url }));
-      } else {
-        alert("Error al subir imagen");
-      }
+      const dataUrl = await compressImageFile(file, 720, 0.8);
+      setDishForm(prev => ({ ...prev, image_url: dataUrl }));
     } catch (err) {
       console.error(err);
-      alert("Error de conexión al subir la imagen");
+      alert("No se pudo procesar la imagen. Intenta con otra fotografía (JPG, PNG o WebP).");
     } finally {
       setIsUploadingDishImg(false);
     }
@@ -1278,12 +1290,12 @@ export default function Dashboard() {
                           )}
                         </div>
 
-                        <div className="grid grid-cols-1 md:grid-cols-3 gap-5 items-center">
+                        <div className="grid grid-cols-1 md:grid-cols-3 gap-5 items-start">
                           {/* Vista previa de la imagen */}
                           <div className="relative aspect-video md:aspect-square w-full rounded-2xl overflow-hidden bg-zinc-900 border border-white/10 flex items-center justify-center group shadow-inner">
                             {dishForm.image_url ? (
                               <img
-                                src={dishForm.image_url}
+                                src={resolveDishImageUrl(dishForm.image_url)}
                                 alt="Vista previa del plato"
                                 className="w-full h-full object-cover transition-transform group-hover:scale-105 duration-300"
                               />
@@ -1291,36 +1303,84 @@ export default function Dashboard() {
                               <div className="text-center p-4">
                                 <ImageIcon className="w-10 h-10 text-zinc-700 mx-auto mb-2" />
                                 <p className="text-xs text-zinc-500 font-semibold">Sin imagen asignada</p>
-                                <span className="text-[10px] text-zinc-600">Sube una o elige del catálogo</span>
+                                <span className="text-[10px] text-zinc-600">Sube una foto o elige de la galería</span>
                               </div>
                             )}
 
                             {isUploadingDishImg && (
                               <div className="absolute inset-0 bg-black/80 backdrop-blur-sm flex flex-col items-center justify-center text-xs text-primary font-bold gap-2">
                                 <div className="w-7 h-7 border-2 border-primary/30 border-t-primary rounded-full animate-spin" />
-                                <span>Subiendo fotografía...</span>
+                                <span>Optimizando fotografía...</span>
                               </div>
                             )}
                           </div>
 
                           {/* Controles de carga y selección */}
                           <div className="md:col-span-2 space-y-4">
-                            {/* Subir archivo desde PC */}
+                            {/* Subir archivo desde PC / Celular o tomar foto */}
                             <div>
                               <span className="block text-xs font-semibold text-zinc-400 mb-1.5">
-                                Subir imagen desde tu computadora:
+                                Subir fotografía real del plato (se guarda optimizada permanentemente):
                               </span>
-                              <label className="flex items-center justify-center gap-2 px-4 py-3 bg-zinc-900 hover:bg-zinc-800 border border-dashed border-white/20 hover:border-primary/50 rounded-xl cursor-pointer transition-all text-xs font-bold text-zinc-200">
-                                <Upload className="w-4 h-4 text-primary" />
-                                <span>{isUploadingDishImg ? "Procesando..." : "Explorar archivo (PNG, JPG, WebP)"}</span>
-                                <input
-                                  type="file"
-                                  accept="image/*"
-                                  className="hidden"
-                                  disabled={isUploadingDishImg}
-                                  onChange={handleDishImageUpload}
-                                />
-                              </label>
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                                <label className="flex items-center justify-center gap-2 px-4 py-3 bg-zinc-900 hover:bg-zinc-800 border border-dashed border-white/20 hover:border-primary/50 rounded-xl cursor-pointer transition-all text-xs font-bold text-zinc-200">
+                                  <Upload className="w-4 h-4 text-primary shrink-0" />
+                                  <span>{isUploadingDishImg ? "Procesando..." : "Subir desde PC / Galería"}</span>
+                                  <input
+                                    type="file"
+                                    accept="image/*"
+                                    className="hidden"
+                                    disabled={isUploadingDishImg}
+                                    onChange={handleDishImageUpload}
+                                  />
+                                </label>
+                                <label className="flex items-center justify-center gap-2 px-4 py-3 bg-zinc-900 hover:bg-zinc-800 border border-dashed border-amber-500/30 hover:border-amber-400 rounded-xl cursor-pointer transition-all text-xs font-bold text-amber-300">
+                                  <Camera className="w-4 h-4 text-amber-400 shrink-0" />
+                                  <span>{isUploadingDishImg ? "Procesando..." : "Tomar foto (Cámara)"}</span>
+                                  <input
+                                    type="file"
+                                    accept="image/*"
+                                    capture="environment"
+                                    className="hidden"
+                                    disabled={isUploadingDishImg}
+                                    onChange={handleDishImageUpload}
+                                  />
+                                </label>
+                              </div>
+                            </div>
+
+                            {/* O elegir en 1 clic de la galería de la casa */}
+                            <div>
+                              <span className="block text-xs font-semibold text-zinc-400 mb-1.5">
+                                O elige en 1 clic una foto real de nuestra galería:
+                              </span>
+                              <div className="grid grid-cols-3 sm:grid-cols-6 gap-2 max-h-40 overflow-y-auto pr-1">
+                                {GALERIA_PLATOS_CASA.map((foto) => {
+                                  const selected = dishForm.image_url === foto.url;
+                                  return (
+                                    <button
+                                      key={foto.url}
+                                      type="button"
+                                      onClick={() => setDishForm((prev) => ({ ...prev, image_url: foto.url }))}
+                                      title={foto.label}
+                                      className={`group/img relative rounded-xl overflow-hidden border transition text-left cursor-pointer ${
+                                        selected
+                                          ? "border-amber-400 ring-2 ring-amber-400/50"
+                                          : "border-white/10 hover:border-white/30"
+                                      }`}
+                                    >
+                                      <img
+                                        src={foto.url}
+                                        alt={foto.label}
+                                        className="w-full h-14 object-cover group-hover/img:scale-105 transition-transform"
+                                      />
+                                      <span className="block px-1 py-0.5 text-[9px] font-bold text-zinc-200 bg-zinc-950/90 truncate text-center">
+                                        {foto.label}
+                                      </span>
+                                    </button>
+                                  );
+                                })}
+                              </div>
                             </div>
 
                             {/* O escribir URL manualmente */}
@@ -1330,13 +1390,12 @@ export default function Dashboard() {
                               </span>
                               <input
                                 type="text"
-                                value={dishForm.image_url}
+                                value={dishForm.image_url.startsWith("data:") ? "" : dishForm.image_url}
                                 onChange={(e) => setDishForm({ ...dishForm, image_url: e.target.value })}
-                                placeholder="Ej: /images/ceviche_hero.png o https://..."
-                                className="w-full bg-zinc-900 border border-white/10 rounded-xl px-4 py-2.5 text-xs text-white placeholder:text-zinc-600 focus:outline-none focus:border-primary"
+                                placeholder={dishForm.image_url.startsWith("data:") ? "Foto subida y optimizada lista para guardar" : "Ej: /images/costilla_dorada.jpg o https://..."}
+                                className="w-full bg-zinc-900 border border-white/10 rounded-xl px-4 py-2.5 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-primary"
                               />
                             </div>
-
                           </div>
                         </div>
                       </div>
@@ -1362,7 +1421,50 @@ export default function Dashboard() {
               </AnimatePresence>
 
               {/* Lista de Platos */}
-              <div className="bg-zinc-900/40 border border-white/5 rounded-3xl p-4 sm:p-6 backdrop-blur-md">
+              <div className="bg-zinc-900/40 border border-white/5 rounded-3xl p-4 sm:p-6 backdrop-blur-md space-y-4">
+                <div className="flex flex-col lg:flex-row gap-3 lg:items-center lg:justify-between">
+                  <div className="relative flex-1 max-w-md">
+                    <Search className="w-4 h-4 text-zinc-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      value={menuSearch}
+                      onChange={(e) => setMenuSearch(e.target.value)}
+                      placeholder="Buscar plato por nombre o categoría..."
+                      className="w-full pl-10 pr-20 py-2.5 bg-zinc-950 border border-white/10 rounded-xl text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-primary"
+                    />
+                    <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[10px] font-bold text-amber-400 bg-amber-500/10 px-2 py-0.5 rounded-full">
+                      {filteredMenuItems.length} platos
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+                    <button
+                      type="button"
+                      onClick={() => setMenuCatFilter("all")}
+                      className={`px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap transition cursor-pointer ${
+                        menuCatFilter === "all"
+                          ? "bg-amber-500 text-zinc-950"
+                          : "bg-zinc-950 text-zinc-400 hover:text-white border border-white/10"
+                      }`}
+                    >
+                      Todos ({menuItems.length})
+                    </button>
+                    {categories.map((c) => (
+                      <button
+                        key={c.id}
+                        type="button"
+                        onClick={() => setMenuCatFilter(c.id)}
+                        className={`px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap transition cursor-pointer ${
+                          menuCatFilter === c.id
+                            ? "bg-amber-500 text-zinc-950"
+                            : "bg-zinc-950 text-zinc-400 hover:text-white border border-white/10"
+                        }`}
+                      >
+                        {c.name}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
                 <div className="table-scroll">
                   <table className="w-full min-w-[720px] text-left border-collapse">
                     <thead>
@@ -1376,7 +1478,7 @@ export default function Dashboard() {
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-white/5 text-sm">
-                      {menuItems.map((dish) => {
+                      {filteredMenuItems.map((dish) => {
                         const cat = categories.find(c => c.id === dish.category_id)?.name || "General";
                         return (
                           <tr key={dish.id} className="hover:bg-white/5 transition-colors">
@@ -1384,7 +1486,7 @@ export default function Dashboard() {
                               <div className="w-14 h-14 rounded-2xl overflow-hidden bg-zinc-800 border border-white/10 flex items-center justify-center relative shadow-md">
                                 {dish.image_url ? (
                                   <img
-                                    src={dish.image_url}
+                                    src={resolveDishImageUrl(dish.image_url)}
                                     alt={dish.name}
                                     className="w-full h-full object-cover hover:scale-110 transition-transform duration-300"
                                   />

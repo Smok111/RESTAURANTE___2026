@@ -34,6 +34,7 @@ import {
   hoyLimaISO,
   sumarDiasISO,
   normalizarEntradas,
+  ordenarPlatosCarta,
 } from "@/lib/menuDiario";
 
 type CatalogoPlato = {
@@ -114,7 +115,7 @@ export default function MenuDiarioPage() {
       const res = await apiFetch("/menu", { cache: "no-store" });
       if (res.ok) {
         const items: CatalogoPlato[] = (await res.json()) || [];
-        setCatalogoMenu(items.filter((i) => i.category_id === 1));
+        setCatalogoMenu(ordenarPlatosCarta(items.filter((i) => i.category_id === 1)));
       }
     } catch {
       /* noop */
@@ -128,7 +129,7 @@ export default function MenuDiarioPage() {
         if (cancelado) return;
         setMenus(list);
         if (Array.isArray(allMenu)) {
-          setCatalogoMenu(allMenu.filter((i: CatalogoPlato) => i.category_id === 1));
+          setCatalogoMenu(ordenarPlatosCarta(allMenu.filter((i: CatalogoPlato) => i.category_id === 1)));
         }
         const actual = list.find((m) => m.fecha === hoy) || null;
         setMenuActivo(actual);
