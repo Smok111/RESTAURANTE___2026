@@ -56,7 +56,9 @@ import {
   Search,
   Camera,
   Check,
-  Save
+  Save,
+  LayoutGrid,
+  List
 } from "lucide-react";
 
 import { QRCodeCanvas } from "qrcode.react";
@@ -164,6 +166,10 @@ export default function Dashboard() {
   const [dailyMenuHoy, setDailyMenuHoy] = useState<MenuDia | null>(null);
   const [menuSearch, setMenuSearch] = useState("");
   const [menuCatFilter, setMenuCatFilter] = useState<number | "all">("all");
+  const [menuStatusFilter, setMenuStatusFilter] = useState<"all" | "available" | "unavailable" | "no_photo">("all");
+  const [menuViewMode, setMenuViewMode] = useState<"table" | "cards">("table");
+  const [photoPickerDish, setPhotoPickerDish] = useState<MenuItem | null>(null);
+  const [isSavingQuickPhoto, setIsSavingQuickPhoto] = useState(false);
   const [draftPrices, setDraftPrices] = useState<Record<number, string>>({});
   const [savingPriceId, setSavingPriceId] = useState<number | null>(null);
   const [isBatchSavingPrices, setIsBatchSavingPrices] = useState(false);
@@ -294,13 +300,35 @@ export default function Dashboard() {
       if (menuCatFilter !== "all" && dish.category_id !== menuCatFilter) {
         return false;
       }
+      if (menuStatusFilter === "available" && !dish.is_available) return false;
+      if (menuStatusFilter === "unavailable" && dish.is_available) return false;
+      if (menuStatusFilter === "no_photo" && (dish.image_url || "").trim() !== "") return false;
       if (menuSearch.trim()) {
         const catName = categories.find((c) => c.id === dish.category_id)?.name || "";
         return coincideBusqueda(`${dish.name} ${dish.description || ""} ${catName}`, menuSearch);
       }
       return true;
     });
-  }, [menuItems, menuCatFilter, menuSearch, categories]);
+  }, [menuItems, menuCatFilter, menuStatusFilter, menuSearch, categories]);
+
+  const menuStats = useMemo(() => {
+    let available = 0;
+    let unavailable = 0;
+    let noPhoto = 0;
+    const byCat = new Map<number, number>();
+    for (const d of menuItems) {
+      if (d.is_available) available++;
+      else unavailable++;
+      if (!(d.image_url || "").trim()) noPhoto++;
+      byCat.set(d.category_id, (byCat.get(d.category_id) || 0) + 1);
+    }
+    return { available, unavailable, noPhoto, byCat };
+  }, [menuItems]);
+
+  const menuDiaItems = useMemo(
+    () => ordenarPlatosCarta(menuItems.filter((d) => d.category_id === 1)),
+    [menuItems]
+  );
 
   const fetchCategories = async () => {
     try {
@@ -543,6 +571,87 @@ export default function Dashboard() {
       includes_entrada: dish.includes_entrada ?? categoriaIncluyeEntradaPorDefecto(dish.category_id),
     });
     setShowAddDish(true);
+  };
+
+  const duplicateDish = (dish: MenuItem) => {
+    setEditingDish(null);
+    setDishForm({
+      name: `${dish.name} (Copia)`,
+      description: dish.description,
+      price: dish.price.toString(),
+      category_id: dish.category_id,
+      image_url: dish.image_url || "",
+      is_available: true,
+      includes_entrada: dish.includes_entrada ?? categoriaIncluyeEntradaPorDefecto(dish.category_id),
+    });
+    setShowAddDish(true);
+  };
+
+  const quickToggleDishEntrada = async (dish: MenuItem) => {
+    const current = dish.includes_entrada ?? categoriaIncluyeEntradaPorDefecto(dish.category_id);
+    const nextVal = !current;
+    setMenuItems((prev) => prev.map((d) => (d.id === dish.id ? { ...d, includes_entrada: nextVal } : d)));
+    try {
+      const res = await apiFetch(`/menu/${dish.id}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: dish.name,
+          description: dish.description,
+          price: dish.price,
+          category_id: dish.category_id,
+          image_url: dish.image_url || "",
+          is_available: dish.is_available,
+          includes_entrada: nextVal,
+        }),
+      });
+      if (!res.ok) throw new Error("No se pudo actualizar la entrada del plato.");
+      showMenuNotice(`${dish.name}: ${nextVal ? "Incluye entrada ✓" : "Sin entrada ✓"}`);
+    } catch (err) {
+      setMenuItems((prev) => prev.map((d) => (d.id === dish.id ? { ...d, includes_entrada: current } : d)));
+      alert(err instanceof Error ? err.message : "Error al actualizar plato.");
+    }
+  };
+
+  const quickUpdateDishPhoto = async (dish: MenuItem, newUrl: string) => {
+    setIsSavingQuickPhoto(true);
+    try {
+      const res = await apiFetch(`/menu/${dish.id}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: dish.name,
+          description: dish.description,
+          price: dish.price,
+          category_id: dish.category_id,
+          image_url: newUrl,
+          is_available: dish.is_available,
+          includes_entrada: dish.includes_entrada ?? categoriaIncluyeEntradaPorDefecto(dish.category_id),
+        }),
+      });
+      if (!res.ok) throw new Error("No se pudo guardar la foto.");
+      setMenuItems((prev) => prev.map((d) => (d.id === dish.id ? { ...d, image_url: newUrl } : d)));
+      setPhotoPickerDish(null);
+      showMenuNotice(`Foto actualizada en ${dish.name} ✓`);
+    } catch (err) {
+      alert(err instanceof Error ? err.message : "Error al actualizar la foto.");
+    } finally {
+      setIsSavingQuickPhoto(false);
+    }
+  };
+
+  const handleQuickPhotoFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file || !photoPickerDish) return;
+    setIsSavingQuickPhoto(true);
+    try {
+      const dataUrl = await compressImageFile(file, 720, 0.8);
+      await quickUpdateDishPhoto(photoPickerDish, dataUrl);
+    } catch {
+      alert("No se pudo procesar la foto.");
+      setIsSavingQuickPhoto(false);
+    }
   };
 
   const deleteStaff = async (id: number) => {
@@ -1199,53 +1308,182 @@ export default function Dashboard() {
           {activeTab === 'menu' && (
             <div className="space-y-6">
               {/* Control Rápido de Hoy: Entradas y Menú del Día */}
-              <div className="bg-zinc-900/70 border border-amber-500/30 rounded-3xl p-4 sm:p-6 backdrop-blur-md space-y-4">
+              <div className="bg-zinc-900/70 border border-amber-500/30 rounded-3xl p-4 sm:p-5 backdrop-blur-md space-y-4">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div>
                     <h3 className="text-base font-black text-white flex items-center gap-2">
                       <BookOpen className="w-4 h-4 text-amber-400" />
-                      Entradas de Hoy y Menú del Día
+                      Control Rápido de Hoy: Entradas y Menú del Día
                     </h3>
                     <p className="text-xs text-zinc-400 mt-0.5">
-                      Marca aquí si una entrada se agotó (aplica para Menú del Día y Platos a la Carta).
+                      Toca cualquier entrada o plato del Menú del Día para activarlo o marcarlo agotado al instante.
                     </p>
                   </div>
                   <Link
                     href="/menu-diario"
-                    className="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-zinc-950 font-black text-xs transition inline-flex items-center gap-1.5 self-start sm:self-auto"
+                    className="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-zinc-950 font-black text-xs transition inline-flex items-center gap-1.5 self-start sm:self-auto shrink-0"
                   >
-                    <Edit3 className="w-3.5 h-3.5" /> Configurar Menú de Hoy
+                    <Edit3 className="w-3.5 h-3.5" /> Pizarra Menú del Día
                   </Link>
                 </div>
 
-                <div className="flex flex-wrap gap-2.5">
-                  {(normalizarEntradas(dailyMenuHoy).length > 0
-                    ? normalizarEntradas(dailyMenuHoy)
-                    : [
-                        { nombre: "Sopa del Día", disponible: true },
-                        { nombre: "Papa a la Huancaína", disponible: true },
-                      ]
-                  ).map((ent) => (
-                    <button
-                      key={ent.nombre}
-                      type="button"
-                      onClick={() => toggleEntradaHoy(ent)}
-                      className={`px-3.5 py-2 rounded-xl text-xs font-bold border transition flex items-center gap-2 cursor-pointer ${
-                        ent.disponible
-                          ? "bg-emerald-500/15 text-emerald-300 border-emerald-500/30 hover:bg-emerald-500/25"
-                          : "bg-rose-500/20 text-rose-300 border-rose-500/40 hover:bg-rose-500/30"
-                      }`}
-                    >
-                      <span>{ent.nombre}</span>
-                      <span className={`px-2 py-0.5 rounded-md text-[10px] font-black ${
-                        ent.disponible ? "bg-emerald-500 text-zinc-950" : "bg-rose-500 text-white"
-                      }`}>
-                        {ent.disponible ? "Disponible" : "AGOTADA"}
+                <div className="space-y-2.5">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-[11px] font-bold uppercase tracking-wider text-zinc-400 mr-1">
+                      Entradas:
+                    </span>
+                    {(normalizarEntradas(dailyMenuHoy).length > 0
+                      ? normalizarEntradas(dailyMenuHoy)
+                      : [
+                          { nombre: "Sopa del Día", disponible: true },
+                          { nombre: "Papa a la Huancaína", disponible: true },
+                        ]
+                    ).map((ent) => (
+                      <button
+                        key={ent.nombre}
+                        type="button"
+                        onClick={() => toggleEntradaHoy(ent)}
+                        className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition flex items-center gap-2 cursor-pointer ${
+                          ent.disponible
+                            ? "bg-emerald-500/15 text-emerald-300 border-emerald-500/30 hover:bg-emerald-500/25"
+                            : "bg-rose-500/20 text-rose-300 border-rose-500/40 hover:bg-rose-500/30"
+                        }`}
+                      >
+                        <span>{ent.nombre}</span>
+                        <span className={`px-2 py-0.5 rounded-md text-[10px] font-black ${
+                          ent.disponible ? "bg-emerald-500 text-zinc-950" : "bg-rose-500 text-white"
+                        }`}>
+                          {ent.disponible ? "Disponible" : "AGOTADA"}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+
+                  {menuDiaItems.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-white/5">
+                      <span className="text-[11px] font-bold uppercase tracking-wider text-amber-400 mr-1">
+                        Menú del Día:
                       </span>
-                    </button>
-                  ))}
+                      {menuDiaItems.map((m) => (
+                        <button
+                          key={m.id}
+                          type="button"
+                          onClick={() => toggleDishAvailability(m.id, m.is_available)}
+                          className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition flex items-center gap-2 cursor-pointer ${
+                            m.is_available
+                              ? "bg-amber-500/15 text-amber-200 border-amber-500/40 hover:bg-amber-500/25"
+                              : "bg-zinc-950/70 text-zinc-400 border-white/10 hover:border-white/25 line-through"
+                          }`}
+                          title={m.is_available ? "Clic para marcar agotado hoy" : "Clic para activar hoy"}
+                        >
+                          <span>{m.name}</span>
+                          <span className={`px-1.5 py-0.5 rounded text-[10px] font-black ${
+                            m.is_available ? "bg-emerald-500 text-zinc-950" : "bg-zinc-800 text-zinc-400"
+                          }`}>
+                            S/ {m.price.toFixed(0)}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
                 </div>
               </div>
+
+              {/* Modal rápido de Foto en 1 clic */}
+              <AnimatePresence>
+                {photoPickerDish && (
+                  <motion.div
+                    initial={{ opacity: 0 }}
+                    animate={{ opacity: 1 }}
+                    exit={{ opacity: 0 }}
+                    className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
+                    onClick={() => setPhotoPickerDish(null)}
+                  >
+                    <motion.div
+                      initial={{ opacity: 0, scale: 0.96, y: 10 }}
+                      animate={{ opacity: 1, scale: 1, y: 0 }}
+                      exit={{ opacity: 0, scale: 0.96, y: 10 }}
+                      onClick={(e) => e.stopPropagation()}
+                      className="w-full max-w-2xl bg-zinc-900 border border-white/15 rounded-3xl p-5 sm:p-6 shadow-2xl space-y-4"
+                    >
+                      <div className="flex items-center justify-between gap-2 pb-3 border-b border-white/10">
+                        <div>
+                          <h3 className="text-base font-black text-white">
+                            Foto para: <span className="text-amber-400">{photoPickerDish.name}</span>
+                          </h3>
+                          <p className="text-xs text-zinc-400">
+                            Elige de la galería en 1 clic o sube una fotografía desde tu PC / celular.
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setPhotoPickerDish(null)}
+                          className="p-1.5 rounded-xl bg-zinc-800 text-zinc-400 hover:text-white cursor-pointer"
+                        >
+                          <X className="w-5 h-5" />
+                        </button>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                        <label className="flex items-center justify-center gap-2 px-4 py-3 bg-zinc-950 hover:bg-zinc-800 border border-dashed border-white/20 hover:border-primary/50 rounded-xl cursor-pointer transition text-xs font-bold text-zinc-200">
+                          <Upload className="w-4 h-4 text-primary shrink-0" />
+                          <span>{isSavingQuickPhoto ? "Guardando..." : "Subir desde PC / Galería"}</span>
+                          <input
+                            type="file"
+                            accept="image/*"
+                            className="hidden"
+                            disabled={isSavingQuickPhoto}
+                            onChange={handleQuickPhotoFile}
+                          />
+                        </label>
+                        <label className="flex items-center justify-center gap-2 px-4 py-3 bg-zinc-950 hover:bg-zinc-800 border border-dashed border-amber-500/30 hover:border-amber-400 rounded-xl cursor-pointer transition text-xs font-bold text-amber-300">
+                          <Camera className="w-4 h-4 text-amber-400 shrink-0" />
+                          <span>{isSavingQuickPhoto ? "Guardando..." : "Tomar foto (Cámara)"}</span>
+                          <input
+                            type="file"
+                            accept="image/*"
+                            capture="environment"
+                            className="hidden"
+                            disabled={isSavingQuickPhoto}
+                            onChange={handleQuickPhotoFile}
+                          />
+                        </label>
+                      </div>
+
+                      <div>
+                        <div className="text-xs font-bold text-zinc-400 mb-2">Galería de la casa (1 clic):</div>
+                        <div className="grid grid-cols-3 sm:grid-cols-5 gap-2.5 max-h-72 overflow-y-auto pr-1">
+                          {GALERIA_PLATOS_CASA.map((foto) => {
+                            const active = photoPickerDish.image_url === foto.url;
+                            return (
+                              <button
+                                key={foto.url}
+                                type="button"
+                                disabled={isSavingQuickPhoto}
+                                onClick={() => quickUpdateDishPhoto(photoPickerDish, foto.url)}
+                                className={`group relative rounded-xl overflow-hidden border transition cursor-pointer ${
+                                  active
+                                    ? "border-amber-400 ring-2 ring-amber-400/60"
+                                    : "border-white/10 hover:border-amber-400/60"
+                                }`}
+                              >
+                                <img
+                                  src={foto.url}
+                                  alt={foto.label}
+                                  className="w-full h-16 object-cover group-hover:scale-105 transition-transform"
+                                />
+                                <span className="block px-1 py-1 text-[10px] font-bold text-zinc-200 bg-zinc-950/90 truncate text-center">
+                                  {foto.label}
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    </motion.div>
+                  </motion.div>
+                )}
+              </AnimatePresence>
 
               {/* Modal flotante de agregar/editar plato (sin perder posición en la lista) */}
               <AnimatePresence>
@@ -1542,191 +1780,482 @@ export default function Dashboard() {
                   </div>
                 )}
 
-                <div className="flex flex-col lg:flex-row gap-3 lg:items-center lg:justify-between">
-                  <div className="relative flex-1 max-w-md">
-                    <Search className="w-4 h-4 text-zinc-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-                    <input
-                      type="text"
-                      value={menuSearch}
-                      onChange={(e) => setMenuSearch(e.target.value)}
-                      placeholder="Buscar plato por nombre o categoría..."
-                      className="w-full pl-10 pr-20 py-2.5 bg-zinc-950 border border-white/10 rounded-xl text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-primary"
-                    />
-                    <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[10px] font-bold text-amber-400 bg-amber-500/10 px-2 py-0.5 rounded-full">
-                      {filteredMenuItems.length} platos
-                    </span>
+                <div className="space-y-3">
+                  <div className="flex flex-col lg:flex-row gap-3 lg:items-center lg:justify-between">
+                    <div className="relative flex-1 max-w-md">
+                      <Search className="w-4 h-4 text-zinc-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                      <input
+                        type="text"
+                        value={menuSearch}
+                        onChange={(e) => setMenuSearch(e.target.value)}
+                        placeholder="Buscar plato, bebida o categoría..."
+                        className="w-full pl-10 pr-28 py-2.5 bg-zinc-950 border border-white/10 rounded-xl text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-primary"
+                      />
+                      <div className="absolute right-2.5 top-1/2 -translate-y-1/2 flex items-center gap-1.5">
+                        {menuSearch && (
+                          <button
+                            type="button"
+                            onClick={() => setMenuSearch("")}
+                            className="p-1 text-zinc-400 hover:text-white cursor-pointer"
+                            title="Limpiar búsqueda"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                        <span className="text-[10px] font-bold text-amber-400 bg-amber-500/10 px-2 py-0.5 rounded-full">
+                          {filteredMenuItems.length} platos
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      {/* Filtros rápidos de estado / fotos */}
+                      <div className="inline-flex items-center gap-1 bg-zinc-950 p-1 rounded-xl border border-white/10">
+                        <button
+                          type="button"
+                          onClick={() => setMenuStatusFilter("all")}
+                          className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition cursor-pointer ${
+                            menuStatusFilter === "all" ? "bg-zinc-800 text-white" : "text-zinc-400 hover:text-white"
+                          }`}
+                        >
+                          Todos ({menuItems.length})
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setMenuStatusFilter("available")}
+                          className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition cursor-pointer ${
+                            menuStatusFilter === "available"
+                              ? "bg-emerald-500 text-zinc-950"
+                              : "text-emerald-400/80 hover:text-emerald-300"
+                          }`}
+                        >
+                          ✓ Disp. ({menuStats.available})
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setMenuStatusFilter("unavailable")}
+                          className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition cursor-pointer ${
+                            menuStatusFilter === "unavailable"
+                              ? "bg-rose-500 text-white"
+                              : "text-rose-400/80 hover:text-rose-300"
+                          }`}
+                        >
+                          ✕ Agot. ({menuStats.unavailable})
+                        </button>
+                        {menuStats.noPhoto > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => setMenuStatusFilter("no_photo")}
+                            className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition cursor-pointer ${
+                              menuStatusFilter === "no_photo"
+                                ? "bg-amber-500 text-zinc-950"
+                                : "text-amber-300 hover:text-amber-200"
+                            }`}
+                          >
+                            📷 Sin foto ({menuStats.noPhoto})
+                          </button>
+                        )}
+                      </div>
+
+                      {/* Selector de vista Lista / Tarjetas */}
+                      <div className="inline-flex items-center gap-1 bg-zinc-950 p-1 rounded-xl border border-white/10">
+                        <button
+                          type="button"
+                          onClick={() => setMenuViewMode("table")}
+                          className={`px-2.5 py-1 rounded-lg text-[11px] font-bold inline-flex items-center gap-1 transition cursor-pointer ${
+                            menuViewMode === "table"
+                              ? "bg-amber-500 text-zinc-950"
+                              : "text-zinc-400 hover:text-white"
+                          }`}
+                        >
+                          <List className="w-3.5 h-3.5" /> Lista
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setMenuViewMode("cards")}
+                          className={`px-2.5 py-1 rounded-lg text-[11px] font-bold inline-flex items-center gap-1 transition cursor-pointer ${
+                            menuViewMode === "cards"
+                              ? "bg-amber-500 text-zinc-950"
+                              : "text-zinc-400 hover:text-white"
+                          }`}
+                        >
+                          <LayoutGrid className="w-3.5 h-3.5" /> Tarjetas
+                        </button>
+                      </div>
+                    </div>
                   </div>
+
+                  {/* Categorías con contador */}
                   <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
                     <button
                       type="button"
                       onClick={() => setMenuCatFilter("all")}
                       className={`px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap transition cursor-pointer ${
                         menuCatFilter === "all"
-                          ? "bg-amber-500 text-zinc-950"
+                          ? "bg-amber-500 text-zinc-950 shadow-md shadow-amber-500/20"
                           : "bg-zinc-950 text-zinc-400 hover:text-white border border-white/10"
                       }`}
                     >
-                      Todos ({menuItems.length})
+                      Todas ({menuItems.length})
                     </button>
-                    {categories.map((c) => (
-                      <button
-                        key={c.id}
-                        type="button"
-                        onClick={() => setMenuCatFilter(c.id)}
-                        className={`px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap transition cursor-pointer ${
-                          menuCatFilter === c.id
-                            ? "bg-amber-500 text-zinc-950"
-                            : "bg-zinc-950 text-zinc-400 hover:text-white border border-white/10"
-                        }`}
-                      >
-                        {c.name}
-                      </button>
-                    ))}
+                    {categories.map((c) => {
+                      const count = menuStats.byCat.get(c.id) || 0;
+                      return (
+                        <button
+                          key={c.id}
+                          type="button"
+                          onClick={() => setMenuCatFilter(c.id)}
+                          className={`px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap transition cursor-pointer ${
+                            menuCatFilter === c.id
+                              ? "bg-amber-500 text-zinc-950 shadow-md shadow-amber-500/20"
+                              : "bg-zinc-950 text-zinc-400 hover:text-white border border-white/10"
+                          }`}
+                        >
+                          {c.name} <span className="opacity-70">({count})</span>
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
 
-                <div className="table-scroll">
-                  <table className="w-full min-w-[720px] text-left border-collapse">
-                    <thead>
-                      <tr className="border-b border-white/5 text-xs uppercase tracking-wider text-zinc-500">
-                        <th className="pb-4 px-4 font-semibold w-16">Foto</th>
-                        <th className="pb-4 px-4 font-semibold">Plato</th>
-                        <th className="pb-4 px-4 font-semibold">Categoría</th>
-                        <th className="pb-4 px-4 font-semibold">Precio rápido (S/)</th>
-                        <th className="pb-4 px-4 font-semibold">Estado</th>
-                        <th className="pb-4 px-4 font-semibold text-right">Acciones</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-white/5 text-sm">
-                      {filteredMenuItems.map((dish) => {
-                        const cat = categories.find(c => c.id === dish.category_id)?.name || "General";
-                        const draftVal = draftPrices[dish.id] ?? dish.price.toFixed(2);
-                        const parsedDraft = parseFloat(draftVal);
-                        const isPriceDirty =
-                          draftPrices[dish.id] !== undefined &&
-                          !Number.isNaN(parsedDraft) &&
-                          parsedDraft > 0 &&
-                          Math.abs(parsedDraft - dish.price) > 0.001;
-                        return (
-                          <tr key={dish.id} className="hover:bg-white/5 transition-colors">
-                            <td className="py-4 px-4">
-                              <div className="w-14 h-14 rounded-2xl overflow-hidden bg-zinc-800 border border-white/10 flex items-center justify-center relative shadow-md">
-                                {dish.image_url ? (
-                                  <img
-                                    src={resolveDishImageUrl(dish.image_url)}
-                                    alt={dish.name}
-                                    className="w-full h-full object-cover hover:scale-110 transition-transform duration-300"
-                                  />
-                                ) : (
-                                  <UtensilsCrossed className="w-5 h-5 text-zinc-600" />
-                                )}
-                              </div>
-                            </td>
-                            <td className="py-4 px-4">
-                              <div className="font-bold text-white">{dish.name}</div>
-                              <div className="text-xs text-zinc-400 line-clamp-1">{dish.description}</div>
-                            </td>
-                            <td className="py-4 px-4">
-                              <span className="px-2.5 py-1 bg-zinc-800 rounded-lg text-xs font-medium border border-white/5 inline-block">
-                                {cat}
-                              </span>
-                              {(dish.includes_entrada ?? categoriaIncluyeEntradaPorDefecto(dish.category_id)) && (
-                                <span className="ml-1.5 px-2 py-0.5 bg-amber-500/15 text-amber-300 border border-amber-500/25 rounded-md text-[10px] font-bold">
-                                  Inc. Entrada
-                                </span>
-                              )}
-                            </td>
-                            <td className="py-4 px-4">
-                              <div className="inline-flex items-center gap-1.5">
-                                <div className="relative">
-                                  <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-[11px] font-bold text-zinc-500">
-                                    S/
-                                  </span>
-                                  <input
-                                    type="number"
-                                    step="0.50"
-                                    min="0.50"
-                                    value={draftVal}
-                                    onChange={(e) =>
-                                      setDraftPrices((prev) => ({ ...prev, [dish.id]: e.target.value }))
-                                    }
-                                    onKeyDown={(e) => {
-                                      if (e.key === "Enter" && isPriceDirty) {
-                                        e.preventDefault();
-                                        void saveSingleDishPrice(dish);
-                                      } else if (e.key === "Escape") {
-                                        setDraftPrices((prev) => {
-                                          const next = { ...prev };
-                                          delete next[dish.id];
-                                          return next;
-                                        });
-                                      }
-                                    }}
-                                    className={`w-24 pl-7 pr-2 py-1.5 rounded-xl text-xs font-black focus:outline-none transition ${
-                                      isPriceDirty
-                                        ? "bg-amber-500/15 border border-amber-400 text-amber-300"
-                                        : "bg-zinc-950 border border-white/10 text-primary focus:border-primary"
-                                    }`}
-                                    title="Edita el precio directo y presiona Enter"
-                                  />
+                {filteredMenuItems.length === 0 ? (
+                  <div className="text-center py-12 bg-zinc-950/60 border border-white/5 rounded-2xl space-y-3">
+                    <p className="text-xs text-zinc-400">
+                      No hay platos que coincidan con los filtros actuales.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMenuSearch("");
+                        setMenuCatFilter("all");
+                        setMenuStatusFilter("all");
+                      }}
+                      className="px-4 py-2 rounded-xl bg-amber-500 text-zinc-950 font-bold text-xs cursor-pointer"
+                    >
+                      Mostrar toda la carta
+                    </button>
+                  </div>
+                ) : menuViewMode === "cards" ? (
+                  <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                    {filteredMenuItems.map((dish) => {
+                      const cat = categories.find((c) => c.id === dish.category_id)?.name || "General";
+                      const llevaEntrada = dish.includes_entrada ?? categoriaIncluyeEntradaPorDefecto(dish.category_id);
+                      const draftVal = draftPrices[dish.id] ?? dish.price.toFixed(2);
+                      const parsedDraft = parseFloat(draftVal);
+                      const isPriceDirty =
+                        draftPrices[dish.id] !== undefined &&
+                        !Number.isNaN(parsedDraft) &&
+                        parsedDraft > 0 &&
+                        Math.abs(parsedDraft - dish.price) > 0.001;
+                      return (
+                        <div
+                          key={dish.id}
+                          className={`rounded-2xl border p-3.5 flex flex-col justify-between gap-3 transition ${
+                            dish.is_available
+                              ? "bg-zinc-950/80 border-white/10 hover:border-amber-500/40"
+                              : "bg-zinc-950/40 border-rose-500/25 opacity-80"
+                          }`}
+                        >
+                          <div className="flex items-start gap-3">
+                            <button
+                              type="button"
+                              onClick={() => setPhotoPickerDish(dish)}
+                              title="Clic para cambiar foto"
+                              className="w-16 h-16 rounded-2xl overflow-hidden bg-zinc-800 border border-white/10 hover:border-amber-400 flex items-center justify-center relative shrink-0 group cursor-pointer"
+                            >
+                              {dish.image_url ? (
+                                <img
+                                  src={resolveDishImageUrl(dish.image_url)}
+                                  alt={dish.name}
+                                  className="w-full h-full object-cover"
+                                />
+                              ) : (
+                                <div className="flex flex-col items-center text-amber-400">
+                                  <Camera className="w-4 h-4" />
+                                  <span className="text-[9px] font-bold">+ Foto</span>
                                 </div>
-                                {isPriceDirty && (
+                              )}
+                              <span className="absolute inset-0 bg-black/55 opacity-0 group-hover:opacity-100 transition flex items-center justify-center text-white text-[10px] font-bold">
+                                Foto
+                              </span>
+                            </button>
+                            <div className="min-w-0 flex-1">
+                              <div className="font-bold text-sm text-white truncate">{dish.name}</div>
+                              <div className="flex flex-wrap items-center gap-1.5 mt-1">
+                                <span className="px-2 py-0.5 bg-zinc-800 rounded-md text-[10px] font-medium text-zinc-300 whitespace-nowrap">
+                                  {cat}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => quickToggleDishEntrada(dish)}
+                                  title="Clic para activar o quitar Entrada incluida"
+                                  className={`px-2 py-0.5 rounded-md text-[10px] font-bold whitespace-nowrap border transition cursor-pointer ${
+                                    llevaEntrada
+                                      ? "bg-amber-500/15 text-amber-300 border-amber-500/30 hover:bg-amber-500/25"
+                                      : "bg-zinc-900 text-zinc-500 border-white/5 hover:text-zinc-300"
+                                  }`}
+                                >
+                                  {llevaEntrada ? "✓ Entrada" : "Sin entrada"}
+                                </button>
+                              </div>
+                            </div>
+                          </div>
+
+                          <div className="flex items-center justify-between gap-2 pt-2 border-t border-white/5">
+                            <div className="inline-flex items-center gap-1">
+                              <div className="relative">
+                                <span className="absolute left-2 top-1/2 -translate-y-1/2 text-[10px] font-bold text-zinc-500">
+                                  S/
+                                </span>
+                                <input
+                                  type="number"
+                                  step="0.50"
+                                  min="0.50"
+                                  value={draftVal}
+                                  onChange={(e) =>
+                                    setDraftPrices((prev) => ({ ...prev, [dish.id]: e.target.value }))
+                                  }
+                                  onKeyDown={(e) => {
+                                    if (e.key === "Enter" && isPriceDirty) {
+                                      e.preventDefault();
+                                      void saveSingleDishPrice(dish);
+                                    } else if (e.key === "Escape") {
+                                      setDraftPrices((prev) => {
+                                        const next = { ...prev };
+                                        delete next[dish.id];
+                                        return next;
+                                      });
+                                    }
+                                  }}
+                                  className={`w-20 pl-6 pr-1.5 py-1.5 rounded-xl text-xs font-black focus:outline-none ${
+                                    isPriceDirty
+                                      ? "bg-amber-500/15 border border-amber-400 text-amber-300"
+                                      : "bg-zinc-900 border border-white/10 text-primary"
+                                  }`}
+                                />
+                              </div>
+                              {isPriceDirty && (
+                                <button
+                                  type="button"
+                                  disabled={savingPriceId === dish.id}
+                                  onClick={() => saveSingleDishPrice(dish)}
+                                  className="p-1.5 rounded-lg bg-emerald-500 text-zinc-950 font-black cursor-pointer"
+                                  title="Guardar precio (Enter)"
+                                >
+                                  <Check className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                            </div>
+
+                            <div className="flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => toggleDishAvailability(dish.id, dish.is_available)}
+                                className={`px-2.5 py-1.5 rounded-xl text-[11px] font-bold border whitespace-nowrap transition cursor-pointer ${
+                                  dish.is_available
+                                    ? "bg-emerald-500/15 text-emerald-300 border-emerald-500/30 hover:bg-emerald-500/25"
+                                    : "bg-rose-500/15 text-rose-300 border-rose-500/30 hover:bg-rose-500/25"
+                                }`}
+                              >
+                                {dish.is_available ? "✓ Disp." : "✕ Agotado"}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => duplicateDish(dish)}
+                                className="p-1.5 text-zinc-400 hover:text-amber-300 hover:bg-white/5 rounded-lg cursor-pointer"
+                                title="Duplicar plato"
+                              >
+                                <Copy className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => startEditDish(dish)}
+                                className="p-1.5 text-zinc-400 hover:text-white hover:bg-white/5 rounded-lg cursor-pointer"
+                                title="Editar completo"
+                              >
+                                <Edit3 className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => deleteDish(dish.id)}
+                                className="p-1.5 text-zinc-400 hover:text-red-400 hover:bg-red-500/10 rounded-lg cursor-pointer"
+                                title="Eliminar"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <div className="table-scroll">
+                    <table className="w-full min-w-[780px] text-left border-collapse">
+                      <thead>
+                        <tr className="border-b border-white/5 text-[11px] uppercase tracking-wider text-zinc-500">
+                          <th className="pb-3 px-3 font-semibold w-16">Foto</th>
+                          <th className="pb-3 px-3 font-semibold">Plato</th>
+                          <th className="pb-3 px-3 font-semibold">Categoría / Entrada</th>
+                          <th className="pb-3 px-3 font-semibold">Precio rápido (S/)</th>
+                          <th className="pb-3 px-3 font-semibold">Disponibilidad (1 clic)</th>
+                          <th className="pb-3 px-3 font-semibold text-right">Acciones</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-white/5 text-sm">
+                        {filteredMenuItems.map((dish) => {
+                          const cat = categories.find(c => c.id === dish.category_id)?.name || "General";
+                          const llevaEntrada = dish.includes_entrada ?? categoriaIncluyeEntradaPorDefecto(dish.category_id);
+                          const draftVal = draftPrices[dish.id] ?? dish.price.toFixed(2);
+                          const parsedDraft = parseFloat(draftVal);
+                          const isPriceDirty =
+                            draftPrices[dish.id] !== undefined &&
+                            !Number.isNaN(parsedDraft) &&
+                            parsedDraft > 0 &&
+                            Math.abs(parsedDraft - dish.price) > 0.001;
+                          return (
+                            <tr key={dish.id} className="hover:bg-white/5 transition-colors">
+                              <td className="py-2.5 px-3">
+                                <button
+                                  type="button"
+                                  onClick={() => setPhotoPickerDish(dish)}
+                                  title="Clic para cambiar foto al instante"
+                                  className="w-12 h-12 rounded-2xl overflow-hidden bg-zinc-800 border border-white/10 hover:border-amber-400 flex items-center justify-center relative shadow-md group cursor-pointer"
+                                >
+                                  {dish.image_url ? (
+                                    <img
+                                      src={resolveDishImageUrl(dish.image_url)}
+                                      alt={dish.name}
+                                      className="w-full h-full object-cover group-hover:scale-110 transition-transform duration-300"
+                                    />
+                                  ) : (
+                                    <div className="flex flex-col items-center text-amber-400">
+                                      <Camera className="w-4 h-4" />
+                                      <span className="text-[8px] font-bold">Foto</span>
+                                    </div>
+                                  )}
+                                </button>
+                              </td>
+                              <td className="py-2.5 px-3 max-w-[260px]">
+                                <div className="font-bold text-white truncate">{dish.name}</div>
+                                <div className="text-xs text-zinc-400 line-clamp-1">{dish.description}</div>
+                              </td>
+                              <td className="py-2.5 px-3">
+                                <div className="flex items-center gap-1.5 flex-nowrap">
+                                  <span className="px-2.5 py-1 bg-zinc-800 rounded-lg text-xs font-medium border border-white/5 whitespace-nowrap">
+                                    {cat}
+                                  </span>
                                   <button
                                     type="button"
-                                    disabled={savingPriceId === dish.id}
-                                    onClick={() => saveSingleDishPrice(dish)}
-                                    className="p-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-zinc-950 font-black transition cursor-pointer"
-                                    title="Guardar nuevo precio (Enter)"
-                                  >
-                                    <Check className="w-3.5 h-3.5" />
-                                  </button>
-                                )}
-                              </div>
-                            </td>
-                            <td className="py-4 px-4">
-                              <span className={`px-3 py-1 rounded-full text-xs font-bold border ${dish.is_available
-                                  ? "bg-emerald-500/10 text-emerald-400 border-emerald-500/30"
-                                  : "bg-red-500/10 text-red-400 border-red-500/30"
-                                }`}>
-                                {dish.is_available ? "✓ Disponible" : "✕ Agotado"}
-                              </span>
-                            </td>
-                            <td className="py-4 px-4 text-right">
-                              <div className="inline-flex items-center gap-2">
-                                <button
-                                  onClick={() => toggleDishAvailability(dish.id, dish.is_available)}
-                                  className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition-colors inline-flex items-center gap-1.5 ${dish.is_available
-                                      ? "bg-red-500/10 text-red-400 border-red-500/30 hover:bg-red-500/20"
-                                      : "bg-emerald-500/10 text-emerald-400 border-emerald-500/30 hover:bg-emerald-500/20"
+                                    onClick={() => quickToggleDishEntrada(dish)}
+                                    title="Clic para activar o quitar Entrada incluida"
+                                    className={`px-2 py-1 rounded-lg text-[10px] font-bold border whitespace-nowrap transition cursor-pointer ${
+                                      llevaEntrada
+                                        ? "bg-amber-500/15 text-amber-300 border-amber-500/30 hover:bg-amber-500/25"
+                                        : "bg-zinc-900 text-zinc-500 border-white/10 hover:text-zinc-300"
                                     }`}
-                                  title={dish.is_available ? "Marcar como agotado" : "Marcar como disponible"}
+                                  >
+                                    {llevaEntrada ? "✓ Entrada" : "Sin entrada"}
+                                  </button>
+                                </div>
+                              </td>
+                              <td className="py-2.5 px-3">
+                                <div className="inline-flex items-center gap-1.5">
+                                  <div className="relative">
+                                    <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-[11px] font-bold text-zinc-500">
+                                      S/
+                                    </span>
+                                    <input
+                                      type="number"
+                                      step="0.50"
+                                      min="0.50"
+                                      value={draftVal}
+                                      onChange={(e) =>
+                                        setDraftPrices((prev) => ({ ...prev, [dish.id]: e.target.value }))
+                                      }
+                                      onKeyDown={(e) => {
+                                        if (e.key === "Enter" && isPriceDirty) {
+                                          e.preventDefault();
+                                          void saveSingleDishPrice(dish);
+                                        } else if (e.key === "Escape") {
+                                          setDraftPrices((prev) => {
+                                            const next = { ...prev };
+                                            delete next[dish.id];
+                                            return next;
+                                          });
+                                        }
+                                      }}
+                                      className={`w-24 pl-7 pr-2 py-1.5 rounded-xl text-xs font-black focus:outline-none transition ${
+                                        isPriceDirty
+                                          ? "bg-amber-500/15 border border-amber-400 text-amber-300"
+                                          : "bg-zinc-950 border border-white/10 text-primary focus:border-primary"
+                                      }`}
+                                      title="Edita el precio directo y presiona Enter"
+                                    />
+                                  </div>
+                                  {isPriceDirty && (
+                                    <button
+                                      type="button"
+                                      disabled={savingPriceId === dish.id}
+                                      onClick={() => saveSingleDishPrice(dish)}
+                                      className="p-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-zinc-950 font-black transition cursor-pointer"
+                                      title="Guardar nuevo precio (Enter)"
+                                    >
+                                      <Check className="w-3.5 h-3.5" />
+                                    </button>
+                                  )}
+                                </div>
+                              </td>
+                              <td className="py-2.5 px-3">
+                                <button
+                                  type="button"
+                                  onClick={() => toggleDishAvailability(dish.id, dish.is_available)}
+                                  className={`px-3 py-1.5 rounded-full text-xs font-bold border whitespace-nowrap transition-colors inline-flex items-center gap-1.5 cursor-pointer ${
+                                    dish.is_available
+                                      ? "bg-emerald-500/15 text-emerald-300 border-emerald-500/35 hover:bg-rose-500/15 hover:text-rose-300 hover:border-rose-500/30"
+                                      : "bg-rose-500/15 text-rose-300 border-rose-500/35 hover:bg-emerald-500/15 hover:text-emerald-300 hover:border-emerald-500/30"
+                                  }`}
+                                  title={dish.is_available ? "Clic para marcar Agotado" : "Clic para marcar Disponible"}
                                 >
                                   <Power className="w-3.5 h-3.5" />
-                                  {dish.is_available ? "Agotar" : "Disponible"}
+                                  {dish.is_available ? "Disponible" : "Agotado"}
                                 </button>
-                                <button
-                                  onClick={() => startEditDish(dish)}
-                                  className="p-2 text-zinc-400 hover:text-white hover:bg-white/5 rounded-lg transition-colors"
-                                  title="Editar"
-                                >
-                                  <Edit3 className="w-4 h-4" />
-                                </button>
-                                <button
-                                  onClick={() => deleteDish(dish.id)}
-                                  className="p-2 text-zinc-400 hover:text-red-400 hover:bg-red-500/10 rounded-lg transition-colors"
-                                  title="Eliminar"
-                                >
-                                  <Trash2 className="w-4 h-4" />
-                                </button>
-                              </div>
-                            </td>
-
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                </div>
+                              </td>
+                              <td className="py-2.5 px-3 text-right">
+                                <div className="inline-flex items-center gap-1">
+                                  <button
+                                    type="button"
+                                    onClick={() => duplicateDish(dish)}
+                                    className="p-2 text-zinc-400 hover:text-amber-300 hover:bg-white/5 rounded-lg transition-colors cursor-pointer"
+                                    title="Duplicar plato"
+                                  >
+                                    <Copy className="w-4 h-4" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => startEditDish(dish)}
+                                    className="p-2 text-zinc-400 hover:text-white hover:bg-white/5 rounded-lg transition-colors cursor-pointer"
+                                    title="Editar completo"
+                                  >
+                                    <Edit3 className="w-4 h-4" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => deleteDish(dish.id)}
+                                    className="p-2 text-zinc-400 hover:text-red-400 hover:bg-red-500/10 rounded-lg transition-colors cursor-pointer"
+                                    title="Eliminar"
+                                  >
+                                    <Trash2 className="w-4 h-4" />
+                                  </button>
+                                </div>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
               </div>
             </div>
           )}

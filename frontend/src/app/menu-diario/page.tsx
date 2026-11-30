@@ -858,7 +858,13 @@ export default function MenuDiarioPage() {
                         }`}
                       >
                         {estaEditando ? (
-                          <div className="space-y-2">
+                          <form
+                            onSubmit={(e) => {
+                              e.preventDefault();
+                              void handleGuardarEdicionPlato(plato.id);
+                            }}
+                            className="space-y-2"
+                          >
                             <input
                               type="text"
                               value={editForm.nombre}
@@ -892,14 +898,13 @@ export default function MenuDiarioPage() {
                                 <X className="w-3.5 h-3.5" /> Cancelar
                               </button>
                               <button
-                                type="button"
-                                onClick={() => handleGuardarEdicionPlato(plato.id)}
+                                type="submit"
                                 className="px-2.5 py-1 rounded-lg bg-emerald-500 text-zinc-950 font-bold text-xs flex items-center gap-1"
                               >
                                 <Check className="w-3.5 h-3.5" /> Guardar
                               </button>
                             </div>
-                          </div>
+                          </form>
                         ) : (
                           <>
                             <div className="flex justify-between items-start gap-2">
