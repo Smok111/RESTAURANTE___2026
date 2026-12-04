@@ -104,7 +104,14 @@ func main() {
 	api := app.Group("/api")
 
 	api.Get("/health", func(c *fiber.Ctx) error {
-		return c.JSON(fiber.Map{"status": "ok", "message": "Backend Sabor Chugurano en línea"})
+		var alertsReady bool
+		if err := database.DB.QueryRow("SELECT to_regclass('public.kitchen_alerts') IS NOT NULL").Scan(&alertsReady); err != nil || !alertsReady {
+			return c.Status(fiber.StatusServiceUnavailable).JSON(fiber.Map{"status": "degraded", "message": "Esquema de avisos de cocina no disponible"})
+		}
+		return c.JSON(fiber.Map{
+			"status": "ok", "message": "Backend Sabor Chugurano en línea",
+			"revision": os.Getenv("RENDER_GIT_COMMIT"), "kitchen_alerts_ready": true,
+		})
 	})
 
 	// Rate limit estricto solo para el login (anti fuerza bruta)
