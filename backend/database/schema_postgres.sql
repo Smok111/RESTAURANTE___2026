@@ -63,6 +63,18 @@ CREATE TABLE IF NOT EXISTS order_items (
     notes TEXT
 );
 
+CREATE TABLE IF NOT EXISTS kitchen_alerts (
+    id BIGSERIAL PRIMARY KEY,
+    order_id INTEGER NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+    waiter_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    type VARCHAR(20) NOT NULL CHECK (type IN ('delay', 'removed')),
+    item_name VARCHAR(150),
+    minutes INTEGER,
+    message VARCHAR(200),
+    created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_kitchen_alerts_waiter_id ON kitchen_alerts(waiter_id, id DESC);
+
 CREATE TABLE IF NOT EXISTS payments (
     id SERIAL PRIMARY KEY,
     order_id INTEGER REFERENCES orders(id) ON DELETE CASCADE,

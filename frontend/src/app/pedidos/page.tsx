@@ -107,6 +107,25 @@ type TableConsumptionData = {
   }[];
 };
 
+type KitchenAlert = {
+  id: number;
+  order_id: number;
+  table_number: number;
+  customer_name: string;
+  type: "delay" | "removed";
+  item_name: string;
+  minutes: number;
+  message: string;
+  created_at: string;
+};
+
+function kitchenAlertText(alert: KitchenAlert): string {
+  const order = `${etiquetaMesa(alert.table_number, alert.customer_name)} · Orden #${String(alert.order_id).padStart(4, "0")}`;
+  return alert.type === "removed"
+    ? `${order}: cocina retiró ${alert.item_name} de la comanda. La cuenta fue actualizada.`
+    : `${order}: cocina avisa una demora de ${alert.minutes} minutos${alert.message ? `. ${alert.message}` : "."}`;
+}
+
 function playDing() {
   void playAlertSound("waiter");
   vibrateDevice([250, 100, 250, 100, 400]);
@@ -128,9 +147,11 @@ function PedidosContent() {
   
   // Vista: "plano" (Mapa grande de mesas) o "carta" (Toma de pedidos)
   const [viewMode, setViewMode] = useState<"plano" | "carta">("plano");
+  const [tableFilter, setTableFilter] = useState<"all" | "Libre" | "Ocupada" | "Por Cobrar">("all");
 
   const [user, setUser] = useState<any>(null);
   const [readyOrders, setReadyOrders] = useState<any[]>([]);
+  const [kitchenAlerts, setKitchenAlerts] = useState<KitchenAlert[]>([]);
   // Alertas de sonido, vibración y notificaciones del mesero
   const [soundEnabled, setSoundEnabled] = useState(true);
   const soundEnabledRef = useRef(true);
@@ -252,7 +273,7 @@ function PedidosContent() {
         variant: "waiter",
         vibrationPattern: [220, 80, 220],
         title: "Alertas de Mesero activadas",
-        body: "Tu celular sonará y vibrará cuando cocina tenga un plato listo.",
+        body: "Tu celular sonará y vibrará por pedidos listos, demoras y platos retirados.",
         tag: "waiter-test",
         url: "/pedidos",
       });
@@ -261,12 +282,13 @@ function PedidosContent() {
 
   const loadData = async () => {
     try {
-      const [resMenu, resTables, resOrders, resCats, dmHoy] = await Promise.all([
+      const [resMenu, resTables, resOrders, resCats, dmHoy, resAlerts] = await Promise.all([
         apiFetch("/menu", { cache: "no-store" }),
         apiFetch("/tables/status", { cache: "no-store" }),
         apiFetch("/orders", { cache: "no-store" }),
         apiFetch("/categories", { cache: "no-store" }),
         obtenerMenuHoy().catch(() => null),
+        apiFetch("/orders/alerts", { cache: "no-store" }),
       ]);
 
       let freshMenu: MenuItem[] = [];
@@ -286,6 +308,31 @@ function PedidosContent() {
         const cats = await resCats.json();
         if (Array.isArray(cats) && cats.length > 0) {
           setCategories([{ id: "all", name: "Todos" }, ...cats]);
+        }
+      }
+      if (resAlerts.ok) {
+        const alerts: KitchenAlert[] = (await resAlerts.json()) || [];
+        const currentUser = JSON.parse(localStorage.getItem("user") || "{}");
+        const alertKey = `kitchen-alerts-${currentUser.id || "unknown"}`;
+        const dismissed: number[] = JSON.parse(localStorage.getItem(`${alertKey}-dismissed`) || "[]");
+        setKitchenAlerts(alerts.filter((alert) => !dismissed.includes(alert.id)));
+        const lastNotified = Number(localStorage.getItem(`${alertKey}-last-notified`) || 0);
+        const unseen = alerts.filter((alert) => alert.id > lastNotified);
+        if (unseen.length > 0) {
+          const latest = unseen[0];
+          localStorage.setItem(`${alertKey}-last-notified`, String(latest.id));
+          const ageMs = Date.now() - new Date(latest.created_at).getTime();
+          if (ageMs >= 0 && ageMs < 5 * 60 * 1000) {
+            void triggerStaffAlert({
+              soundEnabled: soundEnabledRef.current,
+              variant: "warning",
+              vibrationPattern: [250, 100, 250, 100, 400],
+              title: latest.type === "removed" ? "Cocina retiró un plato" : "Cocina informa una demora",
+              body: kitchenAlertText(latest),
+              tag: `kitchen-alert-${latest.id}`,
+              url: "/pedidos",
+            });
+          }
         }
       }
       setTodayDailyMenu(dmHoy);
@@ -355,6 +402,14 @@ function PedidosContent() {
     } finally {
       setLoading(false);
     }
+  };
+
+  const dismissKitchenAlert = (id: number) => {
+    const currentUser = JSON.parse(localStorage.getItem("user") || "{}");
+    const alertKey = `kitchen-alerts-${currentUser.id || "unknown"}-dismissed`;
+    const dismissed: number[] = JSON.parse(localStorage.getItem(alertKey) || "[]");
+    localStorage.setItem(alertKey, JSON.stringify([...new Set([...dismissed, id])].slice(-100)));
+    setKitchenAlerts((prev) => prev.filter((alert) => alert.id !== id));
   };
 
   useEffect(() => {
@@ -576,8 +631,9 @@ function PedidosContent() {
     return ordenarPlatosCarta(base);
   }, [effectiveMenuItems, selectedCategory, searchQuery, categories]);
 
-  const salonTables = tables.slice(0, 8);
-  const terrazaTables = tables.slice(8, 12);
+  const filteredTables = tables.filter((table) => tableFilter === "all" || table.status === tableFilter);
+  const salonTables = filteredTables.filter((table) => table.table_number <= 8);
+  const terrazaTables = filteredTables.filter((table) => table.table_number >= 9);
 
   const currentTableInfo = tables.find(t => t.table_number === parseInt(tableNumber));
 
@@ -773,7 +829,7 @@ function PedidosContent() {
                   ? "bg-primary/20 text-primary border-primary/30 hover:bg-primary/30"
                   : "bg-zinc-800 text-zinc-400 border-white/5 hover:text-white"
               }`}
-              title="Activar/Silenciar sonido y vibración de pedidos listos"
+              title="Activar/Silenciar sonido y vibración de avisos de cocina"
             >
               {soundEnabled ? <Volume2 className="w-4 h-4" /> : <VolumeX className="w-4 h-4" />}
               <span className="hidden md:inline">{soundEnabled ? "Sonido + Vib." : "Silenciado"}</span>
@@ -847,6 +903,16 @@ function PedidosContent() {
         )}
 
         {/* COMUNICACIÓN COCINERO -> MESERO: Alerta de Platos Listos */}
+        {kitchenAlerts.length > 0 && (
+          <section aria-label="Avisos de cocina" className="mb-5 space-y-2">
+            {kitchenAlerts.map((alert) => (
+              <div key={alert.id} role="alert" className={`flex items-start justify-between gap-3 p-4 rounded-2xl border ${alert.type === "removed" ? "bg-rose-500/10 border-rose-500/40 text-rose-100" : "bg-amber-500/10 border-amber-500/40 text-amber-100"}`}>
+                <div className="flex gap-3 items-start"><AlertTriangle className="w-5 h-5 shrink-0 mt-0.5" /><div><strong className="text-sm">{alert.type === "removed" ? "Plato retirado" : "Demora en cocina"}</strong><p className="text-xs mt-1">{kitchenAlertText(alert)}</p></div></div>
+                <button type="button" onClick={() => dismissKitchenAlert(alert.id)} aria-label="Descartar aviso" className="p-1 rounded-lg hover:bg-white/10"><X className="w-4 h-4" /></button>
+              </div>
+            ))}
+          </section>
+        )}
         {readyOrders.length > 0 && (
           <motion.div 
             initial={{ opacity: 0, y: -10 }}
@@ -949,8 +1015,25 @@ function PedidosContent() {
               </div>
             </div>
 
+            <div role="group" aria-label="Filtrar mesas por estado" className="grid grid-cols-2 sm:grid-cols-4 gap-2 sm:gap-3">
+              {([
+                ["all", "Todas", tables.length, "text-white border-white/15"],
+                ["Libre", "Libres", tables.filter((table) => table.status === "Libre").length, "text-emerald-300 border-emerald-500/30"],
+                ["Ocupada", "En cocina", tables.filter((table) => table.status === "Ocupada").length, "text-amber-300 border-amber-500/30"],
+                ["Por Cobrar", "Por cobrar", tables.filter((table) => table.status === "Por Cobrar").length, "text-blue-300 border-blue-500/30"],
+              ] as const).map(([filter, label, count, color]) => (
+                <button key={filter} type="button" aria-pressed={tableFilter === filter} onClick={() => setTableFilter(filter)} className={`rounded-2xl border bg-zinc-900/80 p-3 text-left transition-colors hover:bg-zinc-800 ${color} ${tableFilter === filter ? "ring-2 ring-amber-400/70" : ""}`}>
+                  <span className="block text-2xl font-black">{count}</span><span className="text-xs font-semibold">{label}</span>
+                </button>
+              ))}
+            </div>
+            {(readyOrders.length > 0 || kitchenAlerts.length > 0) && (
+              <p className="text-xs text-zinc-300">{readyOrders.length} listas para servir · {kitchenAlerts.length} avisos de cocina pendientes</p>
+            )}
+            {filteredTables.length === 0 && <div className="text-center py-10 rounded-2xl border border-white/10 bg-zinc-900/50 text-zinc-300 text-sm">No hay mesas en este estado.</div>}
+
             {/* SECCIÓN 1: SALÓN PRINCIPAL (Mesas 1 a 8) */}
-            <div>
+            {salonTables.length > 0 && <div>
               <div className="flex items-center gap-3 mb-6">
                 <div className="p-2 bg-primary/20 rounded-xl">
                   <UtensilsCrossed className="w-5 h-5 text-primary" />
@@ -972,10 +1055,10 @@ function PedidosContent() {
                   />
                 ))}
               </div>
-            </div>
+            </div>}
 
             {/* SECCIÓN 2: ZONA TERRAZA & BAR (Mesas 9 a 12) */}
-            <div>
+            {terrazaTables.length > 0 && <div>
               <div className="flex items-center gap-3 mb-6">
                 <div className="p-2 bg-primary/20 rounded-xl">
                   <Sparkles className="w-5 h-5 text-primary" />
@@ -997,7 +1080,7 @@ function PedidosContent() {
                   />
                 ))}
               </div>
-            </div>
+            </div>}
           </motion.div>
         )}
 

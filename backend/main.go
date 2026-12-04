@@ -166,10 +166,13 @@ func main() {
 
 	// Órdenes
 	priv.Get("/orders", adminMeseroCajero, getOrders)
+	priv.Get("/orders/alerts", adminOMesero, getKitchenAlerts)
 	priv.Get("/orders/:id", personal, getOrderById)
 	priv.Post("/orders", adminOMesero, createOrder)
 	priv.Patch("/orders/:id/status", adminMeseroCocina, updateOrderStatus)
 	priv.Get("/kitchen/orders", adminOCocina, getKitchenOrders)
+	priv.Post("/kitchen/orders/:id/delay", adminOCocina, reportKitchenDelay)
+	priv.Delete("/kitchen/orders/:id/items/:itemId", adminOCocina, removeKitchenOrderItem)
 
 	// Mesas
 	priv.Get("/tables/status", adminMeseroCajero, getTablesStatus)
@@ -270,14 +273,7 @@ func createOrder(c *fiber.Ctx) error {
 		totalAmount += float64(item.Quantity) * item.UnitPrice
 	}
 
-	waiterId := toInt(req.WaiterID)
-	if waiterId > 0 {
-		var wRole int
-		errW := database.DB.QueryRow("SELECT role_id FROM users WHERE id = $1", waiterId).Scan(&wRole)
-		if errW == nil && wRole != 1 && wRole != 2 {
-			return c.Status(403).JSON(fiber.Map{"error": "Restricción de rol: solo meseros o administradores pueden crear comandas"})
-		}
-	}
+	waiterId := middleware.UserID(c)
 
 	tx, err := database.DB.Begin()
 	if err != nil {
@@ -330,7 +326,9 @@ func createOrder(c *fiber.Ctx) error {
 		}
 	}
 
-	tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return jsonError(c)
+	}
 
 	return c.Status(201).JSON(fiber.Map{"message": "Order created successfully", "order_id": orderId})
 }
@@ -460,7 +458,8 @@ func registerUser(c *fiber.Ctx) error {
 
 func getOrders(c *fiber.Ctx) error {
 	rows, err := database.DB.Query(`
-		SELECT o.id, o.table_number, COALESCE(o.customer_name, ''), o.status, o.total_amount::float8, o.created_at, COALESCE(u.name, 'Mesero de Sala') 
+		SELECT o.id, o.table_number, COALESCE(o.customer_name, ''), o.status, o.total_amount::float8, o.created_at, COALESCE(u.name, 'Mesero de Sala'),
+		       COALESCE(GREATEST(0, FLOOR(EXTRACT(EPOCH FROM (CURRENT_TIMESTAMP - o.created_at)) / 60))::int, 0)
 		FROM orders o 
 		LEFT JOIN users u ON o.waiter_id = u.id 
 		ORDER BY o.created_at DESC`)
@@ -471,11 +470,11 @@ func getOrders(c *fiber.Ctx) error {
 
 	var orders []fiber.Map
 	for rows.Next() {
-		var id, tableNumber int
+		var id, tableNumber, waitMinutes int
 		var customerName, status, createdAt, waiterName string
 		var totalAmount float64
 
-		if err := rows.Scan(&id, &tableNumber, &customerName, &status, &totalAmount, &createdAt, &waiterName); err != nil {
+		if err := rows.Scan(&id, &tableNumber, &customerName, &status, &totalAmount, &createdAt, &waiterName, &waitMinutes); err != nil {
 			continue
 		}
 
@@ -487,6 +486,7 @@ func getOrders(c *fiber.Ctx) error {
 			"total_amount":  totalAmount,
 			"created_at":    createdAt,
 			"waiter_name":   waiterName,
+			"wait_minutes":  waitMinutes,
 		})
 	}
 
@@ -506,10 +506,16 @@ func updateOrderStatus(c *fiber.Ctx) error {
 	if errs := validation.ValidateStruct(&req); errs != nil {
 		return c.Status(400).JSON(fiber.Map{"error": "Datos inválidos", "details": errs})
 	}
+	if req.Status == "Pagado" {
+		return c.Status(409).JSON(fiber.Map{"error": "Los pagos se registran desde Caja"})
+	}
 
-	_, err := database.DB.Exec("UPDATE orders SET status = $1 WHERE id = $2", req.Status, id)
+	result, err := database.DB.Exec("UPDATE orders SET status = $1 WHERE id = $2 AND status NOT IN ('Cancelado', 'Pagado')", req.Status, id)
 	if err != nil {
 		return c.Status(500).JSON(fiber.Map{"error": "Failed to update status"})
+	}
+	if affected, err := result.RowsAffected(); err != nil || affected == 0 {
+		return c.Status(409).JSON(fiber.Map{"error": "La comanda no existe, ya fue cancelada o ya está pagada"})
 	}
 
 	return c.JSON(fiber.Map{"message": "Status updated"})
@@ -579,7 +585,8 @@ func deleteUser(c *fiber.Ctx) error {
 
 func getKitchenOrders(c *fiber.Ctx) error {
 	rows, err := database.DB.Query(`
-		SELECT o.id, o.table_number, COALESCE(o.customer_name, ''), o.status, o.created_at, COALESCE(u.name, 'Mesero de Sala') 
+		SELECT o.id, o.table_number, COALESCE(o.customer_name, ''), o.status, o.created_at, COALESCE(u.name, 'Mesero de Sala'),
+		       COALESCE(GREATEST(0, FLOOR(EXTRACT(EPOCH FROM (CURRENT_TIMESTAMP - o.created_at)) / 60))::int, 0)
 		FROM orders o 
 		LEFT JOIN users u ON o.waiter_id = u.id 
 		WHERE o.status IN ('Pendiente', 'Preparando') 
@@ -591,15 +598,15 @@ func getKitchenOrders(c *fiber.Ctx) error {
 
 	var orders []fiber.Map
 	for rows.Next() {
-		var id, tableNumber int
+		var id, tableNumber, waitMinutes int
 		var customerName, status, createdAt, waiterName string
 
-		if err := rows.Scan(&id, &tableNumber, &customerName, &status, &createdAt, &waiterName); err != nil {
+		if err := rows.Scan(&id, &tableNumber, &customerName, &status, &createdAt, &waiterName, &waitMinutes); err != nil {
 			continue
 		}
 
 		itemRows, err := database.DB.Query(`
-			SELECT oi.quantity, oi.notes, mi.name 
+			SELECT oi.id, oi.quantity, oi.notes, mi.name
 			FROM order_items oi
 			JOIN menu_items mi ON oi.menu_item_id = mi.id
 			WHERE oi.order_id = $1`, id)
@@ -607,15 +614,16 @@ func getKitchenOrders(c *fiber.Ctx) error {
 		var items []fiber.Map
 		if err == nil {
 			for itemRows.Next() {
-				var qty int
+				var itemID, qty int
 				var name string
 				var notesPtr *string
-				if err := itemRows.Scan(&qty, &notesPtr, &name); err == nil {
+				if err := itemRows.Scan(&itemID, &qty, &notesPtr, &name); err == nil {
 					noteStr := ""
 					if notesPtr != nil {
 						noteStr = *notesPtr
 					}
 					items = append(items, fiber.Map{
+						"id":       itemID,
 						"quantity": qty,
 						"notes":    noteStr,
 						"name":     name,
@@ -636,6 +644,7 @@ func getKitchenOrders(c *fiber.Ctx) error {
 			"status":        status,
 			"created_at":    createdAt,
 			"waiter_name":   waiterName,
+			"wait_minutes":  waitMinutes,
 			"items":         items,
 		})
 	}
@@ -645,6 +654,133 @@ func getKitchenOrders(c *fiber.Ctx) error {
 	}
 
 	return c.JSON(orders)
+}
+
+// Los avisos quedan guardados para que el mesero los vea aunque cambie de pantalla.
+func getKitchenAlerts(c *fiber.Ctx) error {
+	userID := middleware.UserID(c)
+	admin := middleware.RoleID(c) == middleware.RolAdministrador
+	rows, err := database.DB.Query(`
+		SELECT a.id, a.order_id, o.table_number, COALESCE(o.customer_name, ''),
+		       a.type, COALESCE(a.item_name, ''), COALESCE(a.minutes, 0),
+		       COALESCE(a.message, ''), a.created_at
+		FROM kitchen_alerts a JOIN orders o ON o.id = a.order_id
+		WHERE (a.waiter_id = $1 OR a.waiter_id IS NULL OR $2) AND a.created_at >= CURRENT_TIMESTAMP - INTERVAL '1 day'
+		ORDER BY a.id DESC LIMIT 50`, userID, admin)
+	if err != nil {
+		return jsonError(c)
+	}
+	defer rows.Close()
+	alerts := []fiber.Map{}
+	for rows.Next() {
+		var id, orderID, tableNumber, minutes int
+		var customerName, kind, itemName, message, createdAt string
+		if err := rows.Scan(&id, &orderID, &tableNumber, &customerName, &kind, &itemName, &minutes, &message, &createdAt); err != nil {
+			return jsonError(c)
+		}
+		alerts = append(alerts, fiber.Map{
+			"id": id, "order_id": orderID, "table_number": tableNumber,
+			"customer_name": customerName, "type": kind, "item_name": itemName,
+			"minutes": minutes, "message": message, "created_at": createdAt,
+		})
+	}
+	if err := rows.Err(); err != nil {
+		return jsonError(c)
+	}
+	return c.JSON(alerts)
+}
+
+func reportKitchenDelay(c *fiber.Ctx) error {
+	orderID, err := strconv.Atoi(c.Params("id"))
+	if err != nil || orderID <= 0 {
+		return c.Status(400).JSON(fiber.Map{"error": "Comanda inválida"})
+	}
+	var req struct {
+		Minutes int    `json:"minutes"`
+		Message string `json:"message"`
+	}
+	if err := c.BodyParser(&req); err != nil || req.Minutes < 1 || req.Minutes > 120 || len([]rune(req.Message)) > 200 {
+		return c.Status(400).JSON(fiber.Map{"error": "Indica una demora de 1 a 120 minutos y un mensaje de hasta 200 caracteres"})
+	}
+	tx, err := database.DB.Begin()
+	if err != nil {
+		return jsonError(c)
+	}
+	defer tx.Rollback()
+	var waiterID sql.NullInt64
+	err = tx.QueryRow(`SELECT waiter_id FROM orders WHERE id = $1 AND status IN ('Pendiente', 'Preparando') FOR UPDATE`, orderID).Scan(&waiterID)
+	if err == sql.ErrNoRows {
+		return c.Status(409).JSON(fiber.Map{"error": "La comanda ya no está pendiente en cocina"})
+	}
+	if err != nil {
+		return jsonError(c)
+	}
+	_, err = tx.Exec(`INSERT INTO kitchen_alerts (order_id, waiter_id, type, minutes, message)
+		VALUES ($1, $2, 'delay', $3, $4)`, orderID, waiterID, req.Minutes, strings.TrimSpace(req.Message))
+	if err != nil {
+		return jsonError(c)
+	}
+	if err = tx.Commit(); err != nil {
+		return jsonError(c)
+	}
+	return c.JSON(fiber.Map{"message": "Demora comunicada al mesero"})
+}
+
+func removeKitchenOrderItem(c *fiber.Ctx) error {
+	orderID, errOrder := strconv.Atoi(c.Params("id"))
+	itemID, errItem := strconv.Atoi(c.Params("itemId"))
+	if errOrder != nil || errItem != nil || orderID <= 0 || itemID <= 0 {
+		return c.Status(400).JSON(fiber.Map{"error": "Comanda o plato inválido"})
+	}
+	tx, err := database.DB.Begin()
+	if err != nil {
+		return jsonError(c)
+	}
+	defer tx.Rollback()
+	var status string
+	var waiterID sql.NullInt64
+	err = tx.QueryRow(`SELECT status, waiter_id FROM orders WHERE id = $1 FOR UPDATE`, orderID).Scan(&status, &waiterID)
+	if err == sql.ErrNoRows {
+		return c.Status(404).JSON(fiber.Map{"error": "Comanda no encontrada"})
+	}
+	if err != nil {
+		return jsonError(c)
+	}
+	if status != "Pendiente" && status != "Preparando" {
+		return c.Status(409).JSON(fiber.Map{"error": "Solo se pueden retirar platos pendientes en cocina"})
+	}
+	var name string
+	var quantity int
+	err = tx.QueryRow(`SELECT mi.name, oi.quantity FROM order_items oi JOIN menu_items mi ON mi.id = oi.menu_item_id
+		WHERE oi.id = $1 AND oi.order_id = $2`, itemID, orderID).Scan(&name, &quantity)
+	if err == sql.ErrNoRows {
+		return c.Status(404).JSON(fiber.Map{"error": "Plato no encontrado en la comanda"})
+	}
+	if err != nil {
+		return jsonError(c)
+	}
+	if _, err = tx.Exec(`DELETE FROM order_items WHERE id = $1 AND order_id = $2`, itemID, orderID); err != nil {
+		return jsonError(c)
+	}
+	var remaining int
+	if err = tx.QueryRow(`SELECT COUNT(*) FROM order_items WHERE order_id = $1`, orderID).Scan(&remaining); err != nil {
+		return jsonError(c)
+	}
+	newStatus := status
+	if remaining == 0 {
+		newStatus = "Cancelado"
+	}
+	if _, err = tx.Exec(`UPDATE orders SET total_amount = COALESCE((SELECT SUM(subtotal) FROM order_items WHERE order_id = $1), 0), status = $2 WHERE id = $1`, orderID, newStatus); err != nil {
+		return jsonError(c)
+	}
+	if _, err = tx.Exec(`INSERT INTO kitchen_alerts (order_id, waiter_id, type, item_name)
+		VALUES ($1, $2, 'removed', $3)`, orderID, waiterID, fmt.Sprintf("%dx %s", quantity, name)); err != nil {
+		return jsonError(c)
+	}
+	if err = tx.Commit(); err != nil {
+		return jsonError(c)
+	}
+	return c.JSON(fiber.Map{"message": "Plato retirado de la comanda", "order_status": newStatus})
 }
 
 // Modelos para peticiones

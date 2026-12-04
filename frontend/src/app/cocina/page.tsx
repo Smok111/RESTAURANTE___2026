@@ -43,12 +43,14 @@ import {
   X,
   Soup,
   UtensilsCrossed,
+  Trash2,
 } from "lucide-react";
 import Link from "next/link";
 import Logo from "@/components/Logo";
 
 
 type OrderItem = {
+  id: number;
   name: string;
   quantity: number;
   notes: string;
@@ -60,6 +62,7 @@ type KitchenOrder = {
   customer_name?: string;
   status: "Pendiente" | "Preparando";
   created_at: string;
+  wait_minutes: number;
   waiter_name?: string;
   items: OrderItem[];
 };
@@ -81,6 +84,11 @@ export default function Cocina() {
   const [user, setUser] = useState<any>(null);
   const [orders, setOrders] = useState<KitchenOrder[]>([]);
   const [loading, setLoading] = useState(true);
+  const [busyOrderId, setBusyOrderId] = useState<number | null>(null);
+  const [actionError, setActionError] = useState("");
+  const [actionSuccess, setActionSuccess] = useState("");
+  const [delayMinutes, setDelayMinutes] = useState<Record<number, number>>({});
+  const [orderFilter, setOrderFilter] = useState<"all" | "pending" | "preparing" | "late">("all");
   const [soundEnabled, setSoundEnabled] = useState(true);
   const [hasNewAlert, setHasNewAlert] = useState(false);
 
@@ -240,6 +248,16 @@ export default function Cocina() {
     };
   }, [soundEnabled]);
 
+  const pendingCount = orders.filter((order) => order.status === "Pendiente").length;
+  const preparingCount = orders.filter((order) => order.status === "Preparando").length;
+  const lateCount = orders.filter((order) => order.wait_minutes >= 20).length;
+  const visibleOrders = orders.filter((order) =>
+    orderFilter === "all" ||
+    (orderFilter === "pending" && order.status === "Pendiente") ||
+    (orderFilter === "preparing" && order.status === "Preparando") ||
+    (orderFilter === "late" && order.wait_minutes >= 20)
+  );
+
   const entradasHoy: EntradaDetalle[] = useMemo(() => {
     const dmEntradas = normalizarEntradas(stockDailyMenu);
     if (dmEntradas.length > 0) return dmEntradas;
@@ -305,20 +323,64 @@ export default function Cocina() {
   };
 
   const updateStatus = async (id: number, newStatus: string) => {
+    setBusyOrderId(id);
+    setActionError("");
     try {
-      await apiFetch(`/orders/${id}/status`, {
+      const res = await apiFetch(`/orders/${id}/status`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ status: newStatus })
       });
-      fetchOrders();
+      if (!res.ok) throw new Error((await res.json()).error || "No se pudo actualizar la comanda");
+      await fetchOrders();
     } catch (err) {
-      console.error(err);
+      setActionError(err instanceof Error ? err.message : "No se pudo actualizar la comanda");
+    } finally {
+      setBusyOrderId(null);
+    }
+  };
+
+  const reportDelay = async (orderId: number) => {
+    setBusyOrderId(orderId);
+    setActionError("");
+    setActionSuccess("");
+    try {
+      const minutes = delayMinutes[orderId] || 15;
+      const res = await apiFetch(`/kitchen/orders/${orderId}/delay`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ minutes }),
+      });
+      if (!res.ok) throw new Error((await res.json()).error || "No se pudo avisar la demora");
+      setActionSuccess(`Aviso de ${minutes} minutos enviado al mesero de la orden #${orderId}.`);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : "No se pudo avisar la demora");
+    } finally {
+      setBusyOrderId(null);
+    }
+  };
+
+  const removeItem = async (order: KitchenOrder, item: OrderItem) => {
+    if (!window.confirm(`¿Retirar ${item.quantity}x ${item.name} de la orden #${order.id}? Se avisará al mesero y se actualizará la cuenta.${order.items.length === 1 ? " La comanda quedará cancelada." : ""}`)) return;
+    setBusyOrderId(order.id);
+    setActionError("");
+    setActionSuccess("");
+    try {
+      const res = await apiFetch(`/kitchen/orders/${order.id}/items/${item.id}`, { method: "DELETE" });
+      if (!res.ok) throw new Error((await res.json()).error || "No se pudo retirar el plato");
+      await fetchOrders();
+      setActionSuccess(`${item.name} retirado. Mesero avisado y cuenta actualizada.`);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : "No se pudo retirar el plato");
+    } finally {
+      setBusyOrderId(null);
     }
   };
 
   return (
     <div className="min-h-screen bg-zinc-950 text-foreground overflow-x-hidden">
+      {actionError && <div role="alert" className="fixed top-4 left-1/2 -translate-x-1/2 z-[60] max-w-md rounded-xl bg-rose-950 border border-rose-500 text-rose-100 p-3 shadow-xl">{actionError}<button onClick={() => setActionError("")} className="ml-3 underline">Cerrar</button></div>}
+      {actionSuccess && <div role="status" className="fixed top-4 left-1/2 -translate-x-1/2 z-[60] max-w-md rounded-xl bg-emerald-950 border border-emerald-500 text-emerald-100 p-3 shadow-xl">{actionSuccess}<button onClick={() => setActionSuccess("")} className="ml-3 underline">Cerrar</button></div>}
       {/* Alerta flotante cuando entra nueva orden */}
       <AnimatePresence>
         {hasNewAlert && (
@@ -468,6 +530,24 @@ export default function Cocina() {
       </div>
 
       <div className="max-w-7xl mx-auto px-4 sm:px-6 py-6 sm:py-8">
+        <section aria-label="Estado de cocina" className="mb-5">
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+            <div><h2 className="text-lg font-black text-white">Comandas en cocina</h2><p className="text-xs text-zinc-400">Las más antiguas aparecen primero. Revisa las que superan 20 minutos.</p></div>
+            <span className="text-[11px] font-semibold text-emerald-300 bg-emerald-500/10 border border-emerald-500/20 rounded-full px-3 py-1">Actualización automática</span>
+          </div>
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 sm:gap-3">
+            {([
+              ["all", "Todas", orders.length, "text-white border-white/15"],
+              ["pending", "Por empezar", pendingCount, "text-amber-300 border-amber-500/30"],
+              ["preparing", "Preparando", preparingCount, "text-blue-300 border-blue-500/30"],
+              ["late", "Más de 20 min", lateCount, "text-rose-300 border-rose-500/30"],
+            ] as const).map(([filter, label, count, color]) => (
+              <button key={filter} type="button" aria-pressed={orderFilter === filter} onClick={() => setOrderFilter(filter)} className={`rounded-2xl border bg-zinc-900/80 p-3 text-left transition-colors hover:bg-zinc-800 ${color} ${orderFilter === filter ? "ring-2 ring-amber-400/70" : ""}`}>
+                <span className="block text-2xl font-black">{count}</span><span className="text-xs font-semibold">{label}</span>
+              </button>
+            ))}
+          </div>
+        </section>
         {soundEnabled && !audioReady && (
           <button
             type="button"
@@ -498,10 +578,12 @@ export default function Cocina() {
             <h2 className="text-2xl font-bold mb-2">¡Todo al día en cocina!</h2>
             <p className="text-zinc-500 max-w-sm">No hay órdenes pendientes en este momento. Las nuevas comandas aparecerán automáticamente con alerta sonora.</p>
           </div>
+        ) : visibleOrders.length === 0 ? (
+          <div className="text-center py-16 rounded-3xl border border-white/10 bg-zinc-900/40 text-sm text-zinc-300">No hay comandas en este filtro. <button type="button" onClick={() => setOrderFilter("all")} className="text-amber-300 underline ml-1">Ver todas</button></div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-6">
             <AnimatePresence>
-              {orders.map((order) => (
+              {visibleOrders.map((order) => (
                 <motion.div
                   key={order.id}
                   initial={{ opacity: 0, scale: 0.95, y: 20 }}
@@ -549,16 +631,16 @@ export default function Cocina() {
                       <Users className="w-3.5 h-3.5 text-amber-400" />
                       <span>Mesero: {order.waiter_name || "Mesero de Sala"}</span>
                     </div>
-                    <div className="flex items-center gap-1 text-zinc-400 text-[11px]">
+                    <div className={`flex items-center gap-1 text-[11px] font-bold ${order.wait_minutes >= 20 ? "text-rose-300" : "text-zinc-400"}`}>
                       <Clock className="w-3 h-3 text-zinc-500" />
-                      <span>{order.created_at ? new Date(order.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : "Hace un momento"}</span>
+                      <span>{order.wait_minutes} min de espera</span>
                     </div>
                   </div>
 
                   {/* Items list */}
                   <div className="p-5 flex-1 flex flex-col gap-3 overflow-y-auto max-h-[320px] custom-scrollbar">
-                    {order.items.map((item, idx) => (
-                      <div key={idx} className="flex gap-4 items-start p-3 bg-zinc-950/70 rounded-xl border border-white/5 hover:border-white/10 transition-colors">
+                    {order.items.map((item) => (
+                      <div key={item.id} className="flex gap-4 items-start p-3 bg-zinc-950/70 rounded-xl border border-white/5 hover:border-white/10 transition-colors">
                         <div className="bg-primary/20 text-primary border border-primary/30 font-bold text-lg min-w-[36px] h-9 flex items-center justify-center rounded-lg">
                           {item.quantity}x
                         </div>
@@ -570,14 +652,34 @@ export default function Cocina() {
                             </p>
                           )}
                         </div>
+                        <button
+                          type="button"
+                          disabled={busyOrderId === order.id}
+                          onClick={() => void removeItem(order, item)}
+                          className="shrink-0 p-2 rounded-lg text-rose-300 hover:bg-rose-500/20 disabled:opacity-50"
+                          title={`Retirar ${item.name} y avisar al mesero`}
+                          aria-label={`Retirar ${item.name} de la comanda y avisar al mesero`}
+                        ><Trash2 className="w-4 h-4" /></button>
                       </div>
                     ))}
                   </div>
 
                   {/* Action Buttons */}
                   <div className="p-5 pt-0 mt-3">
+                    <div className="flex gap-2 mb-3">
+                      <select
+                        aria-label={`Demora estimada para orden ${order.id}`}
+                        value={delayMinutes[order.id] || 15}
+                        onChange={(e) => setDelayMinutes((prev) => ({ ...prev, [order.id]: Number(e.target.value) }))}
+                        className="min-w-0 flex-1 rounded-xl bg-zinc-950 border border-amber-500/30 text-amber-200 px-3 py-2 text-sm"
+                      >
+                        {[5, 10, 15, 20, 30, 45, 60].map((minutes) => <option key={minutes} value={minutes}>{minutes} min de demora</option>)}
+                      </select>
+                      <button type="button" disabled={busyOrderId === order.id} onClick={() => void reportDelay(order.id)} className="rounded-xl px-3 py-2 bg-amber-500/20 border border-amber-500/40 text-amber-200 text-xs font-bold hover:bg-amber-500/30 disabled:opacity-50">Avisar al mesero</button>
+                    </div>
                     {order.status === "Pendiente" ? (
                       <button
+                        disabled={busyOrderId === order.id}
                         onClick={() => updateStatus(order.id, "Preparando")}
                         className="w-full py-4 rounded-xl font-bold flex items-center justify-center gap-2 bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 transition-all border border-amber-500/40 hover:scale-[1.01]"
                       >
@@ -585,6 +687,7 @@ export default function Cocina() {
                       </button>
                     ) : (
                       <button
+                        disabled={busyOrderId === order.id}
                         onClick={() => updateStatus(order.id, "Completado")}
                         className="w-full py-4 rounded-xl font-bold flex items-center justify-center gap-2 bg-primary text-primary-foreground hover:bg-primary/90 transition-all shadow-[0_0_20px_rgba(204,153,51,0.3)] hover:shadow-[0_0_30px_rgba(204,153,51,0.5)] hover:scale-[1.01]"
                       >

@@ -57,7 +57,7 @@ export default function AdminPage() {
   const [cargando, setCargando] = useState(false);
 
   // Formularios
-  const [nuevoUsuario, setNuevoUsuario] = useState({ name: "", email: "", password: "123", role_id: 2 });
+  const [nuevoUsuario, setNuevoUsuario] = useState({ name: "", email: "", password: "", role_id: 2 });
   const [nuevoProducto, setNuevoProducto] = useState({ name: "", price: 10.0, category_id: 1, description: "" });
   const [nuevaCategoria, setNuevaCategoria] = useState({ name: "" });
   const [categoriaEditando, setCategoriaEditando] = useState<{ id: number; name: string } | null>(null);
@@ -65,20 +65,12 @@ export default function AdminPage() {
   const cargarDatos = async () => {
     setCargando(true);
     try {
-      // Usuarios
-      const resUsers = await apiFetch("/users");
+      const [resUsers, resCats, resMenu, resMesas] = await Promise.all([
+        apiFetch("/users"), apiFetch("/categories"), apiFetch("/menu"), apiFetch("/tables/status"),
+      ]);
       if (resUsers.ok) setUsuarios(await resUsers.json());
-
-      // Categorías
-      const resCats = await apiFetch("/categories");
       if (resCats.ok) setCategorias(await resCats.json());
-
-      // Menú
-      const resMenu = await apiFetch("/menu");
       if (resMenu.ok) setProductos(await resMenu.json());
-
-      // Mesas
-      const resMesas = await apiFetch("/tables/status");
       if (resMesas.ok) setMesas(await resMesas.json());
     } catch (e) {
       console.error("Error cargando datos de administración", e);
@@ -88,7 +80,23 @@ export default function AdminPage() {
   };
 
   useEffect(() => {
-    cargarDatos();
+    const stored = localStorage.getItem("user");
+    const account = stored ? JSON.parse(stored) : null;
+    if (account?.role_id !== 1) {
+      window.location.href = "/login";
+      return;
+    }
+    void cargarDatos();
+    const interval = setInterval(async () => {
+      if (document.visibilityState !== "visible") return;
+      try {
+        const res = await apiFetch("/tables/status", { cache: "no-store" });
+        if (res.ok) setMesas(await res.json());
+      } catch (err) {
+        console.error("No se pudo actualizar el estado de las mesas", err);
+      }
+    }, 8000);
+    return () => clearInterval(interval);
   }, []);
 
   // Agregar Usuario
@@ -103,10 +111,11 @@ export default function AdminPage() {
         body: JSON.stringify(nuevoUsuario),
       });
       if (res.ok) {
-        setNuevoUsuario({ name: "", email: "", password: "123", role_id: 2 });
+        setNuevoUsuario({ name: "", email: "", password: "", role_id: 2 });
         cargarDatos();
       } else {
-        alert("Error al registrar personal");
+        const data = await res.json().catch(() => ({}));
+        alert(data.error || "Error al registrar personal");
       }
     } catch {
       alert("Error de conexión");
@@ -279,6 +288,16 @@ export default function AdminPage() {
 
       {/* Contenido Principal */}
       <main className="flex-1 max-w-7xl w-full mx-auto p-3 sm:p-4 lg:p-8 space-y-8">
+        <section aria-label="Resumen de administración" className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+          {[
+            ["Personal", usuarios.length, "text-white"],
+            ["Platos disponibles", productos.filter((p) => p.is_available).length, "text-emerald-300"],
+            ["Mesas ocupadas", mesas.filter((m) => m.status === "Ocupada").length, "text-amber-300"],
+            ["Por cobrar", mesas.filter((m) => m.status === "Por Cobrar").length, "text-blue-300"],
+          ].map(([label, count, color]) => (
+            <div key={label} className="rounded-2xl border border-white/10 bg-zinc-900/70 p-4"><span className={`block text-2xl font-black ${color}`}>{count}</span><span className="text-xs text-zinc-400">{label}</span></div>
+          ))}
+        </section>
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
           {/* USUARIOS Y PERSONAL */}
           <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-4 sm:p-6 shadow-xl space-y-4">
@@ -321,13 +340,9 @@ export default function AdminPage() {
                   <option value={3}>Cajero</option>
                   <option value={4}>Cocinero / Chef</option>
                 </select>
-                <button
-                  type="submit"
-                  className="px-3 py-1.5 bg-amber-500 hover:bg-amber-600 text-zinc-950 font-bold text-xs rounded-lg flex items-center justify-center gap-1"
-                >
-                  <Plus className="w-4 h-4" /> Registrar Usuario
-                </button>
+                <input type="password" required minLength={6} autoComplete="new-password" placeholder="Contraseña (mínimo 6 caracteres)" value={nuevoUsuario.password} onChange={(e) => setNuevoUsuario({ ...nuevoUsuario, password: e.target.value })} className="px-3 py-1.5 bg-zinc-900 border border-zinc-700 rounded-lg text-white text-xs" />
               </div>
+              <button type="submit" className="w-full px-3 py-2 bg-amber-500 hover:bg-amber-600 text-zinc-950 font-bold text-xs rounded-lg flex items-center justify-center gap-1"><Plus className="w-4 h-4" /> Registrar Usuario</button>
             </form>
 
             {/* Lista usuarios */}

@@ -86,6 +86,7 @@ type Order = {
   status: string;
   total_amount: number;
   created_at: string;
+  wait_minutes?: number;
   items?: OrderItem[];
 };
 
@@ -144,6 +145,8 @@ export default function Dashboard() {
   const [reservations, setReservations] = useState<Reservation[]>([]);
   const [reservationFilter, setReservationFilter] = useState("todas");
   const [loading, setLoading] = useState(true);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  const [orderError, setOrderError] = useState("");
   const [activeTab, setActiveTab] = useState("resumen");
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
@@ -348,6 +351,17 @@ export default function Dashboard() {
     }
   };
 
+  useEffect(() => {
+    if (!user) return;
+    const interval = setInterval(() => {
+      if (document.visibilityState !== "visible") return;
+      setNowMs(Date.now());
+      void fetchOrders();
+      void fetchTables();
+    }, 8000);
+    return () => clearInterval(interval);
+  }, [user]);
+
   // Abrir detalle completo de orden (Item 4)
   const openOrderDetails = async (orderId: number, base?: Order) => {
     setLoadingDetails(true);
@@ -370,16 +384,18 @@ export default function Dashboard() {
   };
 
   const updateOrderStatus = async (id: number, newStatus: string) => {
+    setOrderError("");
     try {
-      await apiFetch(`/orders/${id}/status`, {
+      const res = await apiFetch(`/orders/${id}/status`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ status: newStatus })
       });
+      if (!res.ok) throw new Error((await res.json()).error || "No se pudo cambiar el estado");
       fetchOrders();
       fetchTables();
     } catch (err) {
-      console.error(err);
+      setOrderError(err instanceof Error ? err.message : "No se pudo cambiar el estado");
     }
   };
 
@@ -731,10 +747,15 @@ export default function Dashboard() {
   if (!user) return null;
 
   // Métricas
-  const totalRevenue = orders.filter(o => o.status === "Pagado" || o.status === "Completado").reduce((sum, o) => sum + o.total_amount, 0);
+  const today = new Date(nowMs).toLocaleDateString("en-CA", { timeZone: "America/Lima" });
+  const todayOrders = orders.filter((order) => order.created_at && new Date(order.created_at).toLocaleDateString("en-CA", { timeZone: "America/Lima" }) === today);
+  const paidOrders = todayOrders.filter((order) => order.status === "Pagado");
+  const totalRevenue = paidOrders.reduce((sum, order) => sum + order.total_amount, 0);
   const pendingOrders = orders.filter(o => o.status === "Pendiente" || o.status === "Preparando").length;
   const readyOrders = orders.filter(o => o.status === "Completado").length;
-  const avgTicket = orders.length > 0 ? (totalRevenue / orders.length) : 0;
+  const avgTicket = paidOrders.length > 0 ? totalRevenue / paidOrders.length : 0;
+  const tablesToCharge = tables.filter((table) => table.status === "Por Cobrar").length;
+  const overdueOrders = orders.filter((order) => (order.status === "Pendiente" || order.status === "Preparando") && (order.wait_minutes || 0) >= 20);
 
   return (
     <div className="min-h-screen bg-zinc-950 text-foreground flex overflow-hidden">
@@ -1018,25 +1039,27 @@ export default function Dashboard() {
             </div>
           </div>
 
+          {orderError && <div role="alert" className="mb-5 rounded-xl border border-rose-500/40 bg-rose-500/10 text-rose-200 p-3 text-sm">{orderError}<button type="button" onClick={() => setOrderError("")} className="ml-3 underline">Cerrar</button></div>}
+
           {/* TAB 1: RESUMEN GENERAL */}
           {activeTab === 'resumen' && (
             <>
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-6 mb-10">
+              <div className="grid grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-3 sm:gap-4 mb-6">
                 <MetricCard
-                  title="Ingresos Totales"
+                  title="Comandas de hoy pagadas"
                   value={`S/ ${totalRevenue.toFixed(2)}`}
                   icon={<DollarSign className="w-6 h-6 text-emerald-400" />}
-                  trend="En caja"
+                  trend="Pagado"
                 />
                 <MetricCard
-                  title="Ticket Promedio"
+                  title="Ticket cobrado"
                   value={`S/ ${avgTicket.toFixed(2)}`}
                   icon={<TrendingUp className="w-6 h-6 text-primary" />}
                   trend="Por comanda"
                 />
                 <MetricCard
-                  title="Total Comandas"
-                  value={orders.length.toString()}
+                  title="Comandas hoy"
+                  value={todayOrders.length.toString()}
                   icon={<ShoppingCart className="w-6 h-6 text-blue-400" />}
                   trend="Hoy"
                 />
@@ -1047,11 +1070,24 @@ export default function Dashboard() {
                   isWarning={pendingOrders > 0}
                 />
                 <MetricCard
-                  title="Por Cobrar / Listas"
+                  title="Listas para servir"
                   value={readyOrders.toString()}
                   icon={<CheckCircle2 className="w-6 h-6 text-emerald-400" />}
                 />
+                <MetricCard
+                  title="Mesas por cobrar"
+                  value={tablesToCharge.toString()}
+                  icon={<Receipt className="w-6 h-6 text-blue-400" />}
+                  isWarning={tablesToCharge > 0}
+                />
               </div>
+
+              {overdueOrders.length > 0 && (
+                <div className="mb-8 rounded-2xl border border-rose-500/35 bg-rose-500/10 p-4 flex flex-wrap items-center justify-between gap-3">
+                  <div><strong className="text-rose-200 text-sm">{overdueOrders.length} {overdueOrders.length === 1 ? "comanda supera" : "comandas superan"} los 20 minutos</strong><p className="text-xs text-zinc-300 mt-1">Revisa cocina y comunica cualquier demora al mesero.</p></div>
+                  <Link href="/cocina" className="px-3 py-2 rounded-xl bg-rose-500/20 border border-rose-500/30 text-rose-100 text-xs font-bold">Abrir cocina</Link>
+                </div>
+              )}
 
               {/* Acciones rápidas de restaurante */}
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-6 mb-10">
@@ -1189,13 +1225,15 @@ export default function Dashboard() {
                         <td className="py-4 px-4">
                           <select
                             value={order.status}
+                            disabled={order.status === "Pagado" || order.status === "Cancelado"}
                             onChange={(e) => updateOrderStatus(order.id, e.target.value)}
                             className="bg-zinc-800 border border-white/10 rounded-lg px-3 py-1.5 text-xs font-bold focus:outline-none focus:border-primary"
                           >
                             <option value="Pendiente">Pendiente</option>
                             <option value="Preparando">Preparando</option>
                             <option value="Completado">Completado</option>
-                            <option value="Pagado">Pagado</option>
+                            <option value="Servido">Servido</option>
+                            <option value="Pagado" disabled>Pagado en caja</option>
                             <option value="Cancelado">Cancelado</option>
                           </select>
                         </td>
@@ -2762,7 +2800,7 @@ function DashboardNav({ activeTab, onSelect, pendingReservations, collapsed = fa
 
 function MetricCard({ title, value, icon, trend, isWarning }: { title: string, value: string, icon: React.ReactNode, trend?: string, isWarning?: boolean }) {
   return (
-    <div className={`bg-zinc-900/50 backdrop-blur-md border ${isWarning ? 'border-amber-500/30 shadow-[0_0_15px_rgba(245,158,11,0.1)]' : 'border-white/5'} rounded-3xl p-6 relative overflow-hidden group hover:border-white/10 transition-colors`}>
+    <div className={`bg-zinc-900/50 backdrop-blur-md border ${isWarning ? 'border-amber-500/30 shadow-[0_0_15px_rgba(245,158,11,0.1)]' : 'border-white/5'} rounded-3xl p-4 sm:p-5 relative overflow-hidden group hover:border-white/10 transition-colors`}>
       <div className="flex justify-between items-start mb-4 relative z-10">
         <div className="p-3 bg-zinc-800 rounded-2xl">
           {icon}
@@ -2775,7 +2813,7 @@ function MetricCard({ title, value, icon, trend, isWarning }: { title: string, v
       </div>
       <div className="relative z-10">
         <h3 className="text-zinc-400 text-xs font-medium mb-1 uppercase tracking-wider">{title}</h3>
-        <div className="text-3xl font-black text-white">{value}</div>
+        <div className="text-xl sm:text-2xl font-black text-white break-words">{value}</div>
       </div>
       <div className="absolute -bottom-6 -right-6 w-32 h-32 bg-white/5 rounded-full blur-2xl group-hover:bg-primary/10 transition-colors" />
     </div>
